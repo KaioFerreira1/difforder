@@ -119,13 +119,31 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers, picker: 
       document.body.classList.remove('busy');
       get('liveStatus').textContent = 'Local · Ready';
       get('empty').innerHTML = '<div class="project-welcome">' + handlers.icon('folder', 32) +
-        '<h2>Choose a project</h2><p>Connect a local Git repository to review changes.</p>' +
+        '<h2>Choose a project</h2><p>Link a folder on your computer. You can connect Git later.</p>' +
         '<button class="primary" data-do="open">' + handlers.icon('plus') + 'Add project</button>' +
         '<button class="secondary" id="showProjects">Switch project <kbd>Ctrl P</kbd></button></div>';
       get('showProjects').onclick = () => get('repoSelect').click();
       return;
     }
     get('repoLabel').title = path;
+    if (item.git === false) {
+      document.title = item.name + ' · difforder';
+      document.body.classList.remove('busy');
+      get('refLabel').textContent = 'No Git';
+      get('liveStatus').textContent = 'Local · Folder linked';
+      get('empty').innerHTML = '<div class="project-welcome">' + handlers.icon('folder', 32) +
+        '<h2>' + handlers.escape(item.name) + '</h2><p>This folder is linked. Git is not set up here yet.</p>' +
+        '<button class="primary" id="scanInside">Find repositories</button>' +
+        '<button class="secondary" id="checkGit">Check again</button></div>';
+      get('scanInside').onclick = () => {
+        get('addByPath').click();
+        (get('scanRootInput') as HTMLInputElement).value = path;
+        get('scanRootBtn').click();
+      };
+      get('checkGit').onclick = () => refresh.click();
+      refresh.disabled = false;
+      return;
+    }
     try {
       const info = await api<RepoRefsInfo>('refs', { repo: path }, signal);
       branchName = info.currentBranch;
@@ -166,7 +184,15 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers, picker: 
       void analyze();
     }
   };
-  refresh.onclick = () => void analyze();
+  refresh.onclick = async () => {
+    if (project?.git !== false) return analyze();
+    const signal = begin('Checking Git…');
+    try {
+      const item = await api<Project>('projects', { id: project.id }, signal);
+      await load(item);
+      if (item.git === false) handlers.toast('Git is not set up in this folder yet');
+    } catch (err) { fail(err, signal); }
+  };
   const initial = picker(settings, handlers, (item) => void load(item), flush);
   void initial().catch((err) => handlers.busy(err.message, true));
   return (view: ReviewView) => {

@@ -38,7 +38,8 @@ try {
     await row(name).locator('.project-more').click();
   }
   async function add(name) {
-    await click('#openRepo');
+    await click('#repoSelect');
+    await click('#addByPath');
     await page.fill('#scanRootInput', join(home, name));
     await click('#linkProject');
     await page.waitForSelector('#modal:not([open])', { state: 'attached' });
@@ -46,6 +47,33 @@ try {
   }
   await page.goto(server.url);
   await page.waitForSelector('#showProjects');
+  // Only the system window is simulated. The linked folder, API, project
+  // list, cancellation and empty state all run through the live application.
+  let picks = 0;
+  const plain = mkdtempSync(join(home, 'Empty project '));
+  await page.route('**/api/projects', async (route) => {
+    if (route.request().postDataJSON()?.op !== 'pick') return route.continue();
+    picks++;
+    if (picks === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.fulfill({ json: { folder: join(home, 'Gateway') } }).catch(() => {});
+    } else await route.fulfill({ json: { folder: plain } });
+  });
+  await click('#openRepo');
+  await click('#cancelPicker');
+  await click('#openRepo');
+  await page.waitForSelector('#checkGit');
+  assert.equal(await page.innerText('#refLabel'), 'No Git');
+  assert.equal(existsSync(join(plain, '.git')), false);
+  await click('#repoSelect');
+  await row('Empty project').getByText('No Git').waitFor();
+  await more('Empty project');
+  await click('[data-project-action=remove]');
+  await click('#confirmRemove');
+  await page.waitForSelector('#showProjects');
+  await page.unroute('**/api/projects');
+  assert.equal(picks, 2);
+  assert.ok(existsSync(plain));
   for (const name of ['Design system', 'Gateway', 'Dashboard', 'Checkout']) await add(name);
   await page.selectOption('#refSelect', 'working');
   await page.waitForSelector('table.diff');

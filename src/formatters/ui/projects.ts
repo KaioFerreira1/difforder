@@ -2,7 +2,7 @@ import type { DiscoveredRepo, LiveSettings, Project, ProjectSummary } from '../.
 import type { LiveHandlers } from './live.js';
 
 type Library = { active: string | null; projects: ProjectSummary[] };
-type Status = { dirty?: number; branch?: string; missing?: boolean; failed?: boolean };
+type Status = { git?: boolean; dirty?: number; branch?: string; missing?: boolean; failed?: boolean };
 type Action = Record<string, unknown>;
 
 export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
@@ -24,9 +24,9 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
   let generation = 0;
   let selecting = 0;
 
-  async function request<T>(endpoint: string, action?: Action): Promise<T> {
+  async function request<T>(endpoint: string, action?: Action, signal?: AbortSignal): Promise<T> {
     const res = await fetch('/api/' + endpoint, {
-      method: action ? 'POST' : 'GET',
+      method: action ? 'POST' : 'GET', signal,
       headers: { 'X-Difforder-Token': settings.token, 'Content-Type': 'application/json' },
       body: action ? JSON.stringify(action) : undefined
     });
@@ -63,6 +63,7 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
     const state = status.get(p.id);
     if (p.missing || state?.missing) return '<span class="warning">Folder unavailable</span>';
     if (manage) return esc(p.path);
+    if (!(state?.git ?? p.git)) return 'No Git';
     if (state?.failed) return 'Status unavailable';
     const branch = state?.branch || p.progress?.branch;
     if (!branch) return 'Checking status…';
@@ -135,7 +136,7 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
     list.innerHTML = group('Pinned', 'pin', items.filter((p) => p.pinned)) +
       group('Recent', 'time', items.filter((p) => !p.pinned).sort(recentFirst)) ||
       `<div class="project-blank">${i(q ? 'search' : 'folder',24)}<strong>${q ? 'No matching projects' : 'No linked projects'}</strong>
-        ${q ? 'Try a folder or branch name.' : 'Add a Git folder to keep it here.'}</div>`;
+        ${q ? 'Try a folder or branch name.' : 'Add a folder to keep it here.'}</div>`;
     if (current && !q) list.insertAdjacentHTML('beforeend', action('close','close','Close project','project-close'));
   }
 
@@ -180,42 +181,60 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
     if (field && dialog.open) field.textContent = message(error);
     else toast(message(error));
   }
-  function folderDialog(reconnect?: ProjectSummary) {
+  async function linkFolder(folder: string, reconnect?: ProjectSummary) {
+    if (reconnect) await change({ op: 'reconnect', id: reconnect.id, path: folder });
+    await activate(reconnect ? { op: 'open', id: reconnect.id } : { op: 'add', path: folder });
+  }
+
+  let picker: AbortController | undefined;
+  function cancelPicker() {
+    picker?.abort();
+    picker = undefined;
+  }
+  async function browse(reconnect?: ProjectSummary) {
     close();
-    ui.modal(reconnect ? 'Reconnect folder' : 'Add project', `<form id="scanForm">
-      <label for="scanRootInput">Git repository or parent folder</label>
+    cancelPicker();
+    const next = picker = new AbortController();
+    ui.modal('Choose a folder', `<p>Choose a folder in the system window to link it here.</p>
+      <div class="project-form-actions"><button id="pasteInstead" class="secondary">Paste a path instead</button>
+      <button id="cancelPicker" class="secondary">Cancel</button></div>`);
+    dialog.addEventListener('close', () => {
+      if (picker === next) cancelPicker();
+    }, { once: true });
+    get('pasteInstead').onclick = () => folderDialog(reconnect);
+    get('cancelPicker').onclick = () => dialog.close();
+    try {
+      const result = await request<{ folder: string | null }>('projects', { op: 'pick' }, next.signal);
+      if (picker !== next || !dialog.open) return;
+      picker = undefined;
+      if (!result.folder) { dialog.close(); return; }
+      await linkFolder(result.folder, reconnect);
+    } catch (err) {
+      if (next.signal.aborted) return;
+      folderDialog(reconnect);
+      formError(err);
+    }
+  }
+  function folderDialog(reconnect?: ProjectSummary) {
+    cancelPicker();
+    close();
+    ui.modal(reconnect ? 'Reconnect folder' : 'Add by path', `<form id="scanForm">
+      <label for="scanRootInput">Local folder</label>
       <div class="folder-input"><input id="scanRootInput" type="text" spellcheck="false" autocomplete="off" required value="${esc(reconnect?.path || settings.defaultScanRoot)}">
         <button type="button" class="tool" id="browseProject" aria-label="Browse folders" title="Browse folders">${i('open',18)}</button></div>
-      <p>Choose a trusted Git folder. Scan a parent folder to list repositories up to two levels deep.</p>
-      <div class="project-form-actions"><button type="button" class="secondary" id="scanRootBtn">${i('search',14)}Scan folder</button>
+      <p>Link this folder, or look for Git repositories inside it.</p>
+      <div class="project-form-actions"><button type="button" class="secondary" id="scanRootBtn">${i('search',14)}Find repositories</button>
       <button class="primary" id="linkProject">${reconnect ? 'Reconnect' : 'Add project'}</button></div>
       <div role="alert" id="projectError"></div><div id="scanResults"></div></form>`);
     const path = get('scanRootInput') as HTMLInputElement;
     const results = get('scanResults');
-    const form = get('scanForm');
     path.select();
-    async function add(folder: string) {
-      if (reconnect) await change({ op: 'reconnect', id: reconnect.id, path: folder });
-      await activate(reconnect ? { op: 'open', id: reconnect.id } : { op: 'add', path: folder });
-    }
-    form.onsubmit = (event) => {
+    const add = (folder: string) => linkFolder(folder, reconnect);
+    get('scanForm').onsubmit = (event) => {
       event.preventDefault();
       void add(path.value.trim()).catch(formError);
     };
-    const browse = get('browseProject') as HTMLButtonElement;
-    browse.onclick = async () => {
-      browse.disabled = true;
-      try {
-        const result = await request<{folder: string | null}>('projects', { op: 'pick' });
-        if (result.folder && dialog.open && form.isConnected) {
-          path.value = result.folder;
-          results.replaceChildren();
-          get('projectError').textContent = '';
-          get('linkProject').focus();
-        }
-      } catch (err) { formError(err); }
-      finally { browse.disabled = false; }
-    };
+    get('browseProject').onclick = () => void browse(reconnect);
     get('scanRootBtn').onclick = async () => {
       results.textContent = 'Looking for repositories…';
       get('projectError').textContent = '';
@@ -293,7 +312,7 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
     if (op === 'back') { menu = ''; render(); input.focus(); }
     if (op === 'pin') await change({ op, id });
     if (op === 'edit') customize(p);
-    if (op === 'reconnect') folderDialog(p);
+    if (op === 'reconnect') await browse(p);
     if (op === 'up' || op === 'down') {
       reorder(id, library.projects.filter((p) => p.pinned).indexOf(p) + (op === 'up' ? -1 : 1));
     }
@@ -338,7 +357,8 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
     dragging = '';
   };
   input.oninput = render;
-  get('openRepo').onclick = get('addProject').onclick = () => folderDialog();
+  get('openRepo').onclick = get('addProject').onclick = () => void browse();
+  get('addByPath').onclick = () => folderDialog();
   get('manageProjects').onclick = () => { manage = !manage; render(); };
   trigger.onclick = () => panel.hidden ? void show() : close();
   window.addEventListener('resize', () => { if (!panel.hidden) position(); });

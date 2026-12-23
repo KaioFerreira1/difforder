@@ -27,7 +27,8 @@ export function shell(live: boolean): string {
           <div class="project-search">${i('search',17)}<input id="projectSearch" autocomplete="off" spellcheck="false" type="search" aria-label="Search projects" placeholder="Search projects…"><kbd>Esc</kbd></div>
           <div id="projectList"></div>
           <div id="projectFooter">
-            <button id="addProject">${i('plus')}Add project</button>
+            <button id="addProject">${i('folderPlus')}Add project</button>
+            <button id="addByPath">${i('link')}Add by path…</button>
             <button id="manageProjects">${i('settings')}Manage projects</button>
           </div>
         </section>

@@ -49,9 +49,15 @@ namespace Difforder
         [STAThread]
         static void Main(string[] args)
         {
-            if (args.Length != 4) return;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length == 1 && args[0] == "--pick-folder")
+            {
+                try { FolderPicker.Choose(); }
+                catch (Exception) { Environment.ExitCode = 1; }
+                return;
+            }
+            if (args.Length != 4) return;
             // A rapid CLI stop can finish before the notification area is ready.
             try { using (var tray = new Tray(args)) Application.Run(tray); }
             catch (ArgumentException) { return; }

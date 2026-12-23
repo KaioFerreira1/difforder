@@ -16,7 +16,8 @@ if (windows) {
     'desktop/windows/icon.ps1', '-OutputFile', icon], options);
   execFileSync(compiler, ['/nologo', '/target:winexe', '/optimize+', '/codepage:65001',
     '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll',
-    '/win32icon:' + icon, '/out:' + join(native, 'difforder.exe'), join(root, 'desktop', 'windows', 'Tray.cs')], options);
+    '/win32icon:' + icon, '/out:' + join(native, 'difforder.exe'),
+    join(root, 'desktop', 'windows', 'Tray.cs'), join(root, 'desktop', 'windows', 'FolderPicker.cs')], options);
 } else if (process.platform === 'darwin') {
   execFileSync('xcrun', ['swiftc', '-O', '-swift-version', '5', 'desktop/macos/main.swift',
     '-o', join(native, 'difforder')], options);

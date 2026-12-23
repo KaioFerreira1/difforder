@@ -22,8 +22,7 @@ describe('saved projects', () => {
 
   it('deduplicates roots, persists styles and only removes the link', async () => {
     const { active: id } = db.change({ op: 'add', path: project });
-    mkdirSync(join(project, 'src'));
-    expect(db.change({ op: 'add', path: join(project, 'src') }).projects).toHaveLength(1);
+    expect(db.change({ op: 'add', path: project }).projects).toHaveLength(1);
     db.change({ op: 'pin', id });
     db.change({ op: 'edit', id, name: 'First', icon: 'bolt', color: 'blue' });
     const saved = new ProjectStore(file).find(id);
@@ -35,7 +34,7 @@ describe('saved projects', () => {
   });
 
   it('validates paths, style identifiers, ordering and progress before writing', () => {
-    expect(() => db.change({ op: 'add', path: dir })).toThrow();
+    expect(() => db.change({ op: 'add', path: join(dir, 'missing') })).toThrow();
     expect(() => db.change({ op: 'add', path: '../other' })).toThrow();
     const { active: id } = db.change({ op: 'add', path: project });
     const original = readFileSync(file, 'utf8');
@@ -43,9 +42,21 @@ describe('saved projects', () => {
     expect(() => db.change({ op: 'session', id, reviewed: ['bad'], total: 2 })).toThrow();
     expect(() => db.change({ op: 'order', id, ids: [id] })).toThrow();
     expect(readFileSync(file, 'utf8')).toBe(original);
-    rmSync(join(project, '.git'), { recursive: true });
+    rmSync(project, { recursive: true });
     expect(available(db.find(id))).toBe(false);
     expect(() => db.change({ op: 'open', id })).toThrow(/unavailable/);
+  });
+
+  it('links a plain directory exactly as selected without creating a repository or using its parent', async () => {
+    const child = join(project, 'Empty folder');
+    mkdirSync(child);
+    const { active } = db.change({ op: 'add', path: child });
+    expect(db.find(active).path).toBe(child);
+    expect(available(db.find(active))).toBe(true);
+    expect(await projectStatus(db.find(active))).toEqual({ git: false });
+    expect(existsSync(join(child, '.git'))).toBe(false);
+    execFileSync('git', ['init', '-b', 'main', child], { stdio: 'ignore' });
+    expect(await projectStatus(db.find(active))).toMatchObject({ git: true, branch: 'main' });
   });
 
   it('requires the UI token and same origin to manage linked repositories', async () => {

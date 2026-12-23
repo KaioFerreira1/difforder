@@ -32,6 +32,7 @@ export interface ProjectSession {
 }
 
 export interface Project {
+  git?: boolean;
   id: string;
   name: string;
   path: string;
@@ -44,6 +45,7 @@ export interface Project {
 
 export type ProjectSummary = Omit<Project, 'session'> & {
   missing: boolean;
+  git: boolean;
   progress?: { done: number; total: number; branch: string };
 };
 

@@ -96,7 +96,8 @@ try {
       await page.waitForSelector('table.diff');
       await page.click('#refreshLiveBtn');
       await page.waitForSelector('table.diff');
-      await page.click('#openRepo');
+      await page.click('#repoSelect');
+      await page.click('#addByPath');
       await page.click('#scanRootBtn');
       await page.click('#scanResults button:first-child');
       await page.waitForSelector('#modal:not([open])', { state: 'attached' });

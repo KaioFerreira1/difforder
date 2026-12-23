@@ -388,9 +388,12 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
 
       if (pathname === '/api/projects' || pathname === '/api/project-status') {
         try {
-          sendJson(res, 200, await projects.handle(req, reqUrl));
+          const controller = new AbortController();
+          res.once('close', () => controller.abort());
+          const result = await projects.handle(req, reqUrl, controller.signal);
+          if (!res.destroyed) sendJson(res, 200, result);
         } catch (err) {
-          sendJson(res, 400, { error: (err as Error).message });
+          if (!res.destroyed) sendJson(res, 400, { error: (err as Error).message });
         }
         return;
       }
@@ -521,6 +524,7 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
     port: actualPort,
     token,
     close: async () => {
+      projects.picker.cancel();
       await analysis.close();
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));

@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { getRepoRoot } from './git.js';
 import type { Project, ProjectList, ProjectSession } from './review-types.js';
 
 const run = promisify(execFile);
@@ -44,20 +43,25 @@ export function projectRoot(value: unknown): string {
     throw new Error('Choose a local folder using its full path.');
   }
   try {
-    const root = realpathSync.native(getRepoRoot(folder));
-    if (existsSync(path.join(root, '.git'))) return root;
-  } catch { /* Show the same message for missing and non-repository paths. */ }
-  throw new Error('Choose an accessible Git repository or scan its parent folder.');
+    const root = realpathSync.native(folder);
+    if (statSync(root).isDirectory()) return root;
+  } catch { /* Do not expose internal filesystem errors. */ }
+  throw new Error('Folder not found or inaccessible. Choose a folder you can open.');
 }
 
 export function available(project: Project): boolean {
   try {
-    return realpathSync.native(project.path) === project.path && existsSync(path.join(project.path, '.git'));
+    return realpathSync.native(project.path) === project.path && statSync(project.path).isDirectory();
   } catch { return false; }
+}
+
+export function hasGit(project: Project): boolean {
+  return available(project) && existsSync(path.join(project.path, '.git'));
 }
 
 export async function projectStatus(project: Project) {
   if (!available(project)) return { missing: true };
+  if (!hasGit(project)) return { git: false };
   const args = ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--branch'];
   const { stdout } = await run('git', args, {
     cwd: project.path, windowsHide: true, timeout: 6000, maxBuffer: 4 * 1024 * 1024,
@@ -72,7 +76,7 @@ export async function projectStatus(project: Project) {
     dirty++;
     if (/[RC]/.test(entry.slice(0, 2))) i++; // -z adds the old path for renames and copies.
   }
-  return { branch, dirty };
+  return { git: true, branch, dirty };
 }
 
 // Keep saved projects outside the replaceable application directory. Mutations
