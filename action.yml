@@ -35,6 +35,10 @@ inputs:
     description: 'Fail the workflow if circular dependencies are found among changed files.'
     required: false
     default: 'false'
+  fail-on-breaking:
+    description: 'Fail the workflow if removed exports are still referenced by untouched repository files.'
+    required: false
+    default: 'false'
 
 outputs:
   files:
@@ -45,6 +49,10 @@ outputs:
     description: 'Number of circular dependency groups detected.'
   blast_radius:
     description: 'Number of untouched repository files depending on changed files.'
+  breaking_exports:
+    description: 'Number of changed files that removed exports still referenced by untouched files.'
+  risk_signals:
+    description: 'Total deterministic review risk signals emitted.'
   estimated_minutes:
     description: 'Estimated code review time in minutes.'
 

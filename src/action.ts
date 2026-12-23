@@ -125,6 +125,7 @@ async function main(): Promise<void> {
   const maxBlastRadius = Number.parseInt(getInput('max-blast-radius', '15'), 10) || 15;
   const blastDepth = Number.parseInt(getInput('blast-depth', '2'), 10) || 2;
   const failOnCycles = getBoolInput('fail-on-cycles', false);
+  const failOnBreaking = getBoolInput('fail-on-breaking', false);
   const commentMode = (getInput('comment-mode', 'sticky') || 'sticky').toLowerCase();
 
   const event = loadEventPayload();
@@ -161,10 +162,12 @@ async function main(): Promise<void> {
   writeOutput('inversions_fixed', Math.max(0, result.alphabeticalInversions - result.remainingInversions));
   writeOutput('cycles', result.cycles.length);
   writeOutput('blast_radius', result.blastRadius.length);
+  writeOutput('breaking_exports', result.breakingExports.length);
+  writeOutput('risk_signals', result.risks.length);
   writeOutput('estimated_minutes', result.estimatedMinutes);
 
   console.log(
-    `difforder: ordered ${result.totalFiles} files (${result.alphabeticalInversions} -> ${result.remainingInversions} inversions, ${result.blastRadius.length} untouched blast-radius files)`
+    `difforder: ordered ${result.totalFiles} files (${result.alphabeticalInversions} -> ${result.remainingInversions} inversions, ${result.blastRadius.length} untouched blast-radius files, ${result.breakingExports.length} breaking exports)`
   );
 
   if (commentMode !== 'summary-only' && pr?.number && repo) {
@@ -180,6 +183,14 @@ async function main(): Promise<void> {
         sticky: commentMode !== 'new'
       });
     }
+  }
+
+  if (failOnBreaking && result.breakingExports.length > 0) {
+    console.error(
+      `difforder: failing job because fail-on-breaking=true and ${result.breakingExports.length} breaking export removal(s) affect untouched files.`
+    );
+    process.exitCode = 1;
+    return;
   }
 
   if (failOnCycles && result.cycles.length > 0) {

@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeDiff } from './analyzer.js';
+import { loadDifforderConfig } from './config.js';
 import {
   formatHtml,
   formatJson,
@@ -10,13 +11,14 @@ import {
   formatOrderfile,
   formatTerminal
 } from './formatters/index.js';
-import { runGitDiffWithOrder } from './git.js';
+import { createRepoFileReader, getRepoRoot, runGitDiffWithOrder } from './git.js';
+import { runInteractiveReview } from './tui.js';
 import type { AnalysisOptions } from './types.js';
 
 type OutputFormat = 'terminal' | 'markdown' | 'json' | 'orderfile' | 'html';
 
 export interface ParsedCliArgs {
-  command: 'guide' | 'diff';
+  command: 'guide' | 'diff' | 'review';
   ref?: string;
   staged: boolean;
   includeUntracked: boolean;
@@ -25,9 +27,10 @@ export interface ParsedCliArgs {
   prUrl?: string;
   includeMermaid: boolean;
   color?: boolean;
-  blastDepth: number;
+  blastDepth?: number;
   cwd?: string;
   failOnCycles: boolean;
+  failOnBreaking: boolean;
   showHelp: boolean;
   showVersion: boolean;
   extraGitArgs: string[];
@@ -38,9 +41,9 @@ function getPackageVersion(): string {
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
     const pkgPath = path.resolve(__dirname, '..', 'package.json');
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return pkg.version ?? '0.1.0';
+    return pkg.version ?? '0.2.0';
   } catch {
-    return '0.1.0';
+    return '0.2.0';
   }
 }
 
@@ -48,15 +51,17 @@ export function getHelpText(): string {
   return `
 difforder v${getPackageVersion()}
 Stop reviewing pull requests in alphabetical order.
-Dependency-ordered git diff, blast radius, and guided PR reviews (deterministic, zero LLM).
+Dependency-ordered git diff, blast radius, breaking-export alerts, and guided PR reviews (deterministic, zero LLM).
 
 USAGE
   difforder [ref] [options]
   difforder diff [ref] [options] [-- <git-diff-args>]
+  difforder review [ref] [options]
 
 COMMANDS
   (default)        Print the dependency-ordered guided review plan
   diff             Run \`git diff -O <orderfile>\` in topological order (works with delta/difftastic)
+  review           Interactive terminal walkthrough (j/k navigate, Enter view diff, x mark reviewed)
 
 OPTIONS
   -s, --staged               Analyze staged changes (\`git diff --cached\`)
@@ -68,19 +73,21 @@ OPTIONS
       --pr-url <url>         GitHub PR URL for clickable #diff-<sha256> links in markdown
       --no-mermaid           Omit Mermaid diagram from markdown output
       --no-color             Disable ANSI terminal colors
-      --blast-depth <n>      Max hops for untouched blast-radius scan (default: 2)
+      --blast-depth <n>      Max hops for untouched blast-radius scan (0-5, default: 2)
       --cwd <dir>            Target git repository directory
       --fail-on-cycles       Exit with code 2 if circular dependencies exist in the diff
+      --fail-on-breaking     Exit with code 3 if removed exports are still used by untouched files
   -v, --version              Print version
   -h, --help                 Show this help message
 
 EXAMPLES
   difforder main...HEAD
+  difforder review main...HEAD
   difforder diff main...HEAD
   difforder --staged
   difforder main...HEAD --html review.html
   difforder main...HEAD --format markdown --pr-url https://github.com/org/repo/pull/42
-  difforder main...HEAD --orderfile > .gitorderfile
+  difforder main...HEAD --fail-on-breaking --fail-on-cycles
 `.trimStart();
 }
 
@@ -91,8 +98,8 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     includeUntracked: false,
     format: 'terminal',
     includeMermaid: true,
-    blastDepth: 2,
     failOnCycles: false,
+    failOnBreaking: false,
     showHelp: false,
     showVersion: false,
     extraGitArgs: []
@@ -107,6 +114,9 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   let i = 0;
   if (ownArgs[0] === 'diff') {
     args.command = 'diff';
+    i = 1;
+  } else if (ownArgs[0] === 'review') {
+    args.command = 'review';
     i = 1;
   }
 
@@ -143,6 +153,9 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
         break;
       case '--fail-on-cycles':
         args.failOnCycles = true;
+        break;
+      case '--fail-on-breaking':
+        args.failOnBreaking = true;
         break;
       case '--html': {
         args.format = 'html';
@@ -246,7 +259,10 @@ export function runCli(argv: string[]): number {
   };
 
   let result;
+  let repoConfig = {};
   try {
+    const repoRoot = getRepoRoot(parsed.cwd ?? process.cwd());
+    repoConfig = loadDifforderConfig(createRepoFileReader(repoRoot, analysisOptions));
     result = analyzeDiff(analysisOptions);
   } catch (err) {
     const msg = (err as Error).message || String(err);
@@ -266,6 +282,13 @@ export function runCli(argv: string[]): number {
       analysisOptions,
       parsed.extraGitArgs
     );
+  }
+
+  if (parsed.command === 'review') {
+    void runInteractiveReview(result, analysisOptions).then((code) => {
+      process.exitCode = code;
+    });
+    return 0;
   }
 
   let output: string;
@@ -302,7 +325,19 @@ export function runCli(argv: string[]): number {
     }
   }
 
-  if (parsed.failOnCycles && result.cycles.length > 0) {
+  const shouldFailCycles =
+    parsed.failOnCycles || (repoConfig as { failOnCycles?: boolean }).failOnCycles === true;
+  const shouldFailBreaking =
+    parsed.failOnBreaking || (repoConfig as { failOnBreaking?: boolean }).failOnBreaking === true;
+
+  if (shouldFailBreaking && result.breakingExports.length > 0) {
+    process.stderr.write(
+      `difforder: failing due to --fail-on-breaking (${result.breakingExports.length} breaking export removal(s) detected)\n`
+    );
+    return 3;
+  }
+
+  if (shouldFailCycles && result.cycles.length > 0) {
     process.stderr.write(
       `difforder: failing due to --fail-on-cycles (${result.cycles.length} cycle group(s) detected)\n`
     );
@@ -318,5 +353,7 @@ const isDirectExecution =
 
 if (isDirectExecution) {
   const code = runCli(process.argv.slice(2));
-  process.exitCode = code;
+  if (code !== 0) {
+    process.exitCode = code;
+  }
 }
