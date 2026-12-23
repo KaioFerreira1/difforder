@@ -4,6 +4,7 @@ import { classifyLayer, getLayerRank, normalizePosixPath } from './layers.js';
 import { extractCSharpNamespace } from './resolvers/csharp.js';
 import { getResolverForFile } from './resolvers/index.js';
 import { extractJvmPackage } from './resolvers/jvm.js';
+import { indexModules } from './resolvers/modules.js';
 import { extractPhpNamespace } from './resolvers/php.js';
 import type {
   BlastRadiusEntry,
@@ -263,6 +264,7 @@ export function buildDependencyGraph(
     phpPsr4Map: loadPhpPsr4Map(allFiles, readFile),
     phpNamespaceMap: buildPhpNamespaceMap(allFiles, readFile)
   };
+  indexModules(ctx);
 
   for (const file of allFiles) {
     const resolver = getResolverForFile(file);

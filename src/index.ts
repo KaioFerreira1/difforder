@@ -42,6 +42,11 @@ export { discoverGitRepos, getRepoRefs, startUiServer } from './server.js';
 export type { DiscoveredRepo, RepoRefsInfo, RunningUiServer, UiServerOptions } from './server.js';
 export {
   BUILTIN_RESOLVERS,
+  luaResolver,
+  cFamilyResolver,
+  dartResolver,
+  swiftResolver,
+  elixirResolver,
   csharpResolver,
   getResolverForFile,
   goResolver,

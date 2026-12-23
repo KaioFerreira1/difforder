@@ -170,6 +170,12 @@ export interface ResolverContext {
   phpPsr4Map?: Map<string, string>;
   phpNamespaceMap?: Map<string, string[]>;
   workspacePackages?: Map<string, string>;
+  swiftTargets?: Map<string, string[]>;
+  cppModules?: Map<string, string[]>;
+  dartPackages?: Map<string, string>;
+  elixirModules?: Map<string, string[]>;
+  luaTree?: Map<string, string>;
+  luaAliases?: Map<string, string>;
 }
 
 export interface TsConfigPaths {

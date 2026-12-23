@@ -5,7 +5,7 @@
 import { appendFileSync, existsSync, readFileSync as readFileSync2 } from "node:fs";
 
 // src/analyzer.ts
-import path11 from "node:path";
+import path13 from "node:path";
 
 // src/layers.ts
 var LAYER_METADATA = {
@@ -242,32 +242,32 @@ function loadDifforderConfig(readFile) {
 // src/git.ts
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import path8 from "node:path";
+import path10 from "node:path";
 
 // src/resolvers/index.ts
-import path7 from "node:path";
+import path9 from "node:path";
 
 // src/resolvers/csharp.ts
 function stripCSharpComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 }
 function extractCSharpNamespace(content) {
-  const clean = stripCSharpComments(content);
-  const m = /\bnamespace\s+([A-Za-z_][A-Za-z0-9_.]*)\s*[;{]/.exec(clean);
+  const clean2 = stripCSharpComments(content);
+  const m = /\bnamespace\s+([A-Za-z_][A-Za-z0-9_.]*)\s*[;{]/.exec(clean2);
   return m ? m[1] : null;
 }
 var csharpResolver = {
   id: "csharp",
   extensions: [".cs"],
   parse(content) {
-    const clean = stripCSharpComments(content);
+    const clean2 = stripCSharpComments(content);
     const imports = [];
     const seen = /* @__PURE__ */ new Set();
     const exports = [];
     const seenExports = /* @__PURE__ */ new Set();
     const usingRe = /^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?([A-Za-z_][A-Za-z0-9_.]*)\s*;/gm;
     let m;
-    while ((m = usingRe.exec(clean)) !== null) {
+    while ((m = usingRe.exec(clean2)) !== null) {
       const ns = m[1];
       if (!seen.has(ns)) {
         seen.add(ns);
@@ -275,7 +275,7 @@ var csharpResolver = {
       }
     }
     const typeRe = /\bpublic\s+(?:(?:static|abstract|sealed|partial|readonly)\s+)*(?:class|interface|struct|record|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b/g;
-    while ((m = typeRe.exec(clean)) !== null) {
+    while ((m = typeRe.exec(clean2)) !== null) {
       const sym = m[1];
       if (!seenExports.has(sym)) {
         seenExports.add(sym);
@@ -306,7 +306,7 @@ var goResolver = {
   id: "go",
   extensions: [".go"],
   parse(content) {
-    const clean = stripGoComments(content);
+    const clean2 = stripGoComments(content);
     const imports = [];
     const seen = /* @__PURE__ */ new Set();
     const exports = [];
@@ -319,7 +319,7 @@ var goResolver = {
     };
     const blockRe = /import\s*\(([\s\S]*?)\)/g;
     let m;
-    while ((m = blockRe.exec(clean)) !== null) {
+    while ((m = blockRe.exec(clean2)) !== null) {
       const inner = m[1];
       const strRe = /"([^"]+)"/g;
       let sm;
@@ -328,11 +328,11 @@ var goResolver = {
       }
     }
     const singleRe = /^import\s+(?:[A-Za-z0-9_.]+\s+)?"([^"]+)"/gm;
-    while ((m = singleRe.exec(clean)) !== null) {
+    while ((m = singleRe.exec(clean2)) !== null) {
       addImp(m[1]);
     }
     const expRe = /^(?:func\s+(?:\([^)]*\)\s*)?|type\s+|var\s+|const\s+)([A-Z][A-Za-z0-9_]*)\b/gm;
-    while ((m = expRe.exec(clean)) !== null) {
+    while ((m = expRe.exec(clean2)) !== null) {
       const sym = m[1];
       if (!seenExports.has(sym)) {
         seenExports.add(sym);
@@ -351,15 +351,15 @@ var goResolver = {
     if (!specifier.startsWith(modPrefix)) return [];
     const pkgDir = normalizePosixPath(specifier.slice(modPrefix.length));
     const normalizedFrom = normalizePosixPath(fromFile);
-    const matches = [];
+    const matches2 = [];
     for (const candidate of ctx.allFiles) {
       if (!candidate.endsWith(".go") || candidate.endsWith("_test.go")) continue;
       if (candidate === normalizedFrom) continue;
       if (path.posix.dirname(candidate) === pkgDir) {
-        matches.push(candidate);
+        matches2.push(candidate);
       }
     }
-    return matches.sort();
+    return matches2.sort();
   }
 };
 
@@ -736,13 +736,13 @@ function parseJsTsSource(source) {
   };
 }
 function tryResolveCandidate(candidatePosix, allFiles) {
-  const clean = normalizePosixPath(candidatePosix);
-  if (allFiles.has(clean)) {
-    return clean;
+  const clean2 = normalizePosixPath(candidatePosix);
+  if (allFiles.has(clean2)) {
+    return clean2;
   }
-  const ext = path2.posix.extname(clean);
+  const ext = path2.posix.extname(clean2);
   if (ext && JS_TO_TS_EXT_MAP[ext]) {
-    const stem = clean.slice(0, -ext.length);
+    const stem = clean2.slice(0, -ext.length);
     for (const mappedExt of JS_TO_TS_EXT_MAP[ext]) {
       const candidate = stem + mappedExt;
       if (allFiles.has(candidate)) {
@@ -751,13 +751,13 @@ function tryResolveCandidate(candidatePosix, allFiles) {
     }
   }
   for (const tryExt of RESOLUTION_EXTENSIONS) {
-    const withExt = clean + tryExt;
+    const withExt = clean2 + tryExt;
     if (allFiles.has(withExt)) {
       return withExt;
     }
   }
   for (const tryExt of RESOLUTION_EXTENSIONS) {
-    const idx = `${clean}/index${tryExt}`;
+    const idx = `${clean2}/index${tryExt}`;
     if (allFiles.has(idx)) {
       return idx;
     }
@@ -840,22 +840,22 @@ function stripJvmComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 }
 function extractJvmPackage(content) {
-  const clean = stripJvmComments(content);
-  const m = /^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;?/m.exec(clean);
+  const clean2 = stripJvmComments(content);
+  const m = /^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;?/m.exec(clean2);
   return m ? m[1] : null;
 }
 var jvmResolver = {
   id: "java-kotlin",
   extensions: [".java", ".kt", ".kts"],
   parse(content, relPath) {
-    const clean = stripJvmComments(content);
+    const clean2 = stripJvmComments(content);
     const imports = [];
     const seen = /* @__PURE__ */ new Set();
     const exports = [];
     const seenExports = /* @__PURE__ */ new Set();
     const importRe = /^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.*]*)\s*;?/gm;
     let m;
-    while ((m = importRe.exec(clean)) !== null) {
+    while ((m = importRe.exec(clean2)) !== null) {
       const spec = m[1];
       if (!seen.has(spec)) {
         seen.add(spec);
@@ -863,7 +863,7 @@ var jvmResolver = {
       }
     }
     const typeRe = /\b(?:public\s+|open\s+|data\s+|sealed\s+|abstract\s+|final\s+)*(?:class|interface|enum|record|object)\s+([A-Za-z_][A-Za-z0-9_]*)\b/g;
-    while ((m = typeRe.exec(clean)) !== null) {
+    while ((m = typeRe.exec(clean2)) !== null) {
       const sym = m[1];
       if (!seenExports.has(sym)) {
         seenExports.add(sym);
@@ -912,28 +912,328 @@ var jvmResolver = {
   }
 };
 
-// src/resolvers/php.ts
+// src/resolvers/lua.ts
 import path3 from "node:path";
+var posix = path3.posix;
+function tokenize(text) {
+  const tokens = [];
+  const word = /[A-Za-z_]\w*/y;
+  const long = /\[(=*)\[/y;
+  for (let i = 0; i < text.length; ) {
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    const comment = text.startsWith("--", i);
+    if (comment) i += 2;
+    long.lastIndex = i;
+    const match = long.exec(text);
+    if (match) {
+      const close = "]" + match[1] + "]";
+      const end = text.indexOf(close, long.lastIndex);
+      if (end < 0) break;
+      if (!comment) tokens.push({ value: text.slice(long.lastIndex, end), string: true });
+      i = end + close.length;
+    } else if (comment) {
+      const end = text.indexOf("\n", i);
+      if (end < 0) break;
+      i = end + 1;
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      let value = "";
+      for (i++; i < text.length && text[i] !== ch; i++) {
+        if (text[i] === "\\") i++;
+        value += text[i] ?? "";
+      }
+      i++;
+      tokens.push({ value: ch === "`" ? "" : value, string: true });
+    } else {
+      word.lastIndex = i;
+      const value = word.exec(text)?.[0] ?? ch;
+      tokens.push({ value });
+      i += value.length;
+    }
+  }
+  return tokens;
+}
+function parseLua(text, file) {
+  const tokens = tokenize(text);
+  const at = (i) => tokens[i]?.string ? "" : tokens[i]?.value;
+  const string = (i) => tokens[i]?.string ? tokens[i].value : "";
+  const aliases = /* @__PURE__ */ new Map([["script", "script:"], ["game", "tree:"]]);
+  const imports = /* @__PURE__ */ new Set();
+  const exports = /* @__PURE__ */ new Set();
+  const modules = /* @__PURE__ */ new Set();
+  const ident = (i) => /^[A-Za-z_]\w*$/.test(at(i) ?? "");
+  const chain = (i) => {
+    let spec = aliases.get(at(i) ?? "");
+    if (!spec) return null;
+    i++;
+    while (i < tokens.length) {
+      let name;
+      if (at(i) === "." && ident(i + 1)) {
+        name = at(i + 1) === "Parent" ? ".." : at(i + 1);
+        i += 2;
+      } else if (at(i) === "[" && string(i + 1) && at(i + 2) === "]") {
+        name = string(i + 1);
+        i += 3;
+      } else if (at(i) === ":" && ["WaitForChild", "FindFirstChild", "GetService"].includes(at(i + 1) ?? "") && at(i + 2) === "(" && string(i + 3) && at(i + 4) === ")") {
+        name = string(i + 3);
+        i += 5;
+      } else break;
+      spec += "/" + name;
+    }
+    return { spec, end: i };
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    if (at(i) === "local" && ident(i + 1)) {
+      const name = at(i + 1);
+      const target = at(i + 2) === "=" ? chain(i + 3) : null;
+      if (target) aliases.set(name, target.spec);
+      else aliases.delete(name);
+    }
+    if (at(i) === "require" && ![".", ":", "function"].includes(at(i - 1) ?? "")) {
+      if (string(i + 1)) imports.add(string(i + 1));
+      if (at(i + 1) !== "(") continue;
+      if (string(i + 2) && at(i + 3) === ")") imports.add(string(i + 2));
+      else {
+        const target = chain(i + 2);
+        if (target && at(target.end) === ")") imports.add(target.spec);
+      }
+    }
+    if (at(i) === "export" && at(i + 1) === "type" && ident(i + 2)) exports.add(at(i + 2));
+    if (at(i) === "return" && ident(i + 1)) modules.add(at(i + 1));
+  }
+  for (let i = 0; i < tokens.length; i++) {
+    if (!modules.has(at(i) ?? "") || ![".", ":"].includes(at(i + 1) ?? "") || !ident(i + 2)) continue;
+    if (at(i - 1) === "function" || at(i + 3) === "=" && at(i + 4) !== "=") exports.add(at(i + 2));
+  }
+  return {
+    language: file.endsWith(".luau") ? "luau" : "lua",
+    imports: [...imports].map((specifier) => ({ specifier })),
+    exports: [...exports]
+  };
+}
+function findModule(candidates, ctx) {
+  for (const candidate of candidates) {
+    const name = posix.normalize(candidate).replace(/\/$/, "");
+    if (name.startsWith("../") || name.startsWith("/")) continue;
+    const paths = /\.(lua|luau)$/.test(name) ? [name] : [name + ".luau", name + ".lua", name + "/init.luau", name + "/init.lua"];
+    for (const file of paths) if (ctx.allFiles.has(file)) return [file];
+  }
+  return [];
+}
+var luaResolver = {
+  id: "lua-luau",
+  extensions: [".lua", ".luau"],
+  parse: parseLua,
+  resolve(spec, from, ctx) {
+    const dir = posix.dirname(from);
+    const self = from.replace(/(?:\.(?:client|server))?\.luau?$/, "").replace(/(?:^|\/)init$/, "");
+    if (spec.startsWith("script:")) {
+      return findModule([posix.join(self, spec.slice(7))], ctx);
+    }
+    if (spec.startsWith("tree:")) {
+      const rel = spec.slice(5).replace(/^\//, "");
+      const parts = rel.split("/");
+      for (let n = parts.length; n > 0; n--) {
+        const mapped = ctx.luaTree?.get(parts.slice(0, n).join("/"));
+        if (mapped) return findModule([posix.join(mapped, ...parts.slice(n))], ctx);
+      }
+      return findModule([rel, "src/" + rel], ctx);
+    }
+    if (spec.startsWith("@self/")) return findModule([posix.join(self, spec.slice(6))], ctx);
+    if (spec.startsWith("@")) {
+      const [alias, ...rest] = spec.slice(1).split("/");
+      let folder = dir;
+      for (; ; ) {
+        const prefix = ctx.luaAliases?.get(posix.join(folder, alias));
+        if (prefix) return findModule([posix.join(prefix, ...rest)], ctx);
+        if (folder === ".") break;
+        folder = posix.dirname(folder);
+      }
+      return [];
+    }
+    if (spec.startsWith(".")) return findModule([posix.join(dir, spec)], ctx);
+    const module = spec.includes("/") || /\.luau?$/.test(spec) ? spec : spec.replace(/\./g, "/");
+    return findModule([module, posix.join(dir, module), "src/" + module], ctx);
+  }
+};
+
+// src/resolvers/modules.ts
+import path4 from "node:path";
+var posix2 = path4.posix;
+function parsed(language, imports, names) {
+  return {
+    language,
+    imports: [...new Set(imports)].map((specifier) => ({ specifier })),
+    exports: [...new Set(names)]
+  };
+}
+function clean(source) {
+  return source.replace(
+    /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+    (token) => token.startsWith("/") || token.startsWith('"""') || token.startsWith("'''") ? token.replace(/[^\n]/g, " ") : token
+  );
+}
+function matches(source, regex) {
+  return [...source.matchAll(regex)].map((m) => m[1]);
+}
+function lookup(files, from) {
+  return files?.filter((file) => file !== from) ?? [];
+}
+var cFamilyResolver = {
+  id: "c-cpp",
+  extensions: [".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".cppm", ".ixx"],
+  parse(source, file) {
+    const text = clean(source);
+    const imports = matches(text, /^\s*#\s*include\s*["<]([^">\r\n]+)[">]/gm);
+    for (const name of matches(text, /^\s*(?:export\s+)?import\s+([\w.:]+)\s*;/gm)) {
+      imports.push("module:" + name);
+    }
+    return parsed(/\.[ch]$/.test(file) ? "c" : "cpp", imports, [
+      ...matches(text, /^\s*(?:export\s+)?(?:typedef\s+)?(?:class|struct|enum(?:\s+class)?|union)\s+([A-Za-z_]\w*)/gm),
+      ...matches(text, /^\s*#\s*define\s+([A-Za-z_]\w*)/gm)
+    ]);
+  },
+  resolve(spec, from, ctx) {
+    if (spec.startsWith("module:")) return lookup(ctx.cppModules?.get(spec.slice(7)), from);
+    for (const dir of [posix2.dirname(from), ".", "include", "src"]) {
+      const file = posix2.join(dir, spec);
+      if (ctx.allFiles.has(file)) return [file];
+    }
+    return [];
+  }
+};
+var dartResolver = {
+  id: "dart",
+  extensions: [".dart"],
+  parse(source) {
+    const text = clean(source);
+    return parsed(
+      "dart",
+      matches(text, /^\s*(?:import|export|part)\s+['"]([^'"\r\n]+)['"]/gm),
+      matches(text, /^\s*(?:(?:abstract|final|base|sealed|interface)\s+)*(?:class|mixin|enum|extension|typedef)\s+([A-Za-z]\w*)/gm)
+    );
+  },
+  resolve(spec, from, ctx) {
+    if (spec.startsWith("dart:")) return [];
+    const pkg = /^package:([^/]+)\/(.+)$/.exec(spec);
+    const dir = pkg ? ctx.dartPackages?.get(pkg[1]) : posix2.dirname(from);
+    if (!dir) return [];
+    const target = posix2.join(dir, pkg ? pkg[2] : spec);
+    return ctx.allFiles.has(target) ? [target] : [];
+  }
+};
+var swiftResolver = {
+  id: "swift",
+  extensions: [".swift"],
+  parse(source) {
+    const text = clean(source);
+    return parsed(
+      "swift",
+      matches(text, /^\s*(?:@\w+\s+)*(?:(?:public|internal|private)\s+)?import\s+(?:(?:class|enum|struct|func|var|let|typealias|protocol)\s+)?(\w+)/gm),
+      matches(text, /^\s*(?:public|open)\s+(?:(?:final|static|indirect)\s+)*(?:class|struct|enum|func|actor|protocol|typealias)\s+(\w+)/gm)
+    );
+  },
+  resolve(spec, from, ctx) {
+    return lookup(ctx.swiftTargets?.get(spec), from);
+  }
+};
+function elixirSource(source) {
+  return source.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*/g, " ");
+}
+var elixirResolver = {
+  id: "elixir",
+  extensions: [".ex", ".exs"],
+  parse(source) {
+    const text = elixirSource(source);
+    const imports = [];
+    for (const m of text.matchAll(/^\s*(?:alias|import|require|use)\s+([A-Z]\w*(?:\.[A-Z]\w*)*)(?:\.\{([^}]+)\})?/gm)) {
+      if (m[2]) {
+        for (const part of m[2].split(",")) imports.push(m[1] + "." + part.trim());
+      } else imports.push(m[1]);
+    }
+    return parsed("elixir", imports, matches(text, /^\s*(?:def|defmacro)\s+([a-z]\w*[?!]?)/gm));
+  },
+  resolve(spec, from, ctx) {
+    return lookup(ctx.elixirModules?.get(spec), from);
+  }
+};
+function append(map, name, file) {
+  const list = map.get(name) ?? [];
+  list.push(file);
+  map.set(name, list);
+}
+function indexModules(ctx) {
+  ctx.swiftTargets = /* @__PURE__ */ new Map();
+  ctx.cppModules = /* @__PURE__ */ new Map();
+  ctx.dartPackages = /* @__PURE__ */ new Map();
+  ctx.elixirModules = /* @__PURE__ */ new Map();
+  ctx.luaTree = /* @__PURE__ */ new Map();
+  ctx.luaAliases = /* @__PURE__ */ new Map();
+  for (const file of ctx.allFiles) {
+    const swift = /(?:^|\/)Sources\/([^/]+)\/.+\.swift$/.exec(file);
+    if (swift) append(ctx.swiftTargets, swift[1], file);
+    if (/\.(?:ixx|cppm|cpp|cc|cxx)$/.test(file)) {
+      const name = /^\s*export\s+module\s+([\w.:]+)\s*;/m.exec(clean(ctx.readFile(file) ?? ""));
+      if (name) append(ctx.cppModules, name[1], file);
+    }
+    if (/\.exs?$/.test(file)) {
+      const names = matches(elixirSource(ctx.readFile(file) ?? ""), /^\s*defmodule\s+([A-Z][\w.]*)/gm);
+      for (const name of names) append(ctx.elixirModules, name, file);
+    }
+    if (posix2.basename(file) === "pubspec.yaml") {
+      const name = /^name:\s*['"]?([\w-]+)/m.exec(ctx.readFile(file) ?? "");
+      if (name) ctx.dartPackages.set(name[1], posix2.join(posix2.dirname(file), "lib"));
+    }
+    if (posix2.basename(file) === ".luaurc" || file.endsWith(".project.json")) {
+      const dir = posix2.dirname(file);
+      try {
+        const json = JSON.parse(ctx.readFile(file) ?? "{}");
+        if (posix2.basename(file) === ".luaurc") {
+          for (const [name, value] of Object.entries(json.aliases ?? {})) {
+            if (typeof value === "string") ctx.luaAliases.set(posix2.join(dir, name), posix2.join(dir, value));
+          }
+        } else {
+          const visit = (node, prefix, depth) => {
+            if (!node || typeof node !== "object" || depth > 64) return;
+            for (const [key, value] of Object.entries(node)) {
+              if (key === "$path" && typeof value === "string") {
+                ctx.luaTree.set(prefix, posix2.join(dir, value));
+              } else if (!key.startsWith("$")) visit(value, posix2.join(prefix, key), depth + 1);
+            }
+          };
+          visit(json.tree, "", 0);
+        }
+      } catch {
+      }
+    }
+  }
+}
+
+// src/resolvers/php.ts
+import path5 from "node:path";
 function stripPhpComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "").replace(/#[^\n]*/g, "");
 }
 function extractPhpNamespace(content) {
-  const clean = stripPhpComments(content);
-  const m = /\bnamespace\s+([A-Za-z_][A-Za-z0-9_\\]*)\s*[;{]/.exec(clean);
+  const clean2 = stripPhpComments(content);
+  const m = /\bnamespace\s+([A-Za-z_][A-Za-z0-9_\\]*)\s*[;{]/.exec(clean2);
   return m ? m[1] : null;
 }
 var phpResolver = {
   id: "php",
   extensions: [".php"],
   parse(content) {
-    const clean = stripPhpComments(content);
+    const clean2 = stripPhpComments(content);
     const imports = [];
     const seen = /* @__PURE__ */ new Set();
     const exports = [];
     const seenExports = /* @__PURE__ */ new Set();
     const groupUseRe = /^\s*use\s+([A-Za-z_][A-Za-z0-9_\\]*)\\\{([^}]+)\}\s*;/gm;
     let m;
-    while ((m = groupUseRe.exec(clean)) !== null) {
+    while ((m = groupUseRe.exec(clean2)) !== null) {
       const prefix = m[1];
       for (const part of m[2].split(",")) {
         const sym = part.trim().split(/\s+as\s+/i)[0]?.trim();
@@ -947,7 +1247,7 @@ var phpResolver = {
       }
     }
     const useRe = /^\s*use\s+(?:function\s+|const\s+)?\\?([A-Za-z_][A-Za-z0-9_\\]*)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?\s*;/gm;
-    while ((m = useRe.exec(clean)) !== null) {
+    while ((m = useRe.exec(clean2)) !== null) {
       const spec = m[1];
       if (!seen.has(spec)) {
         seen.add(spec);
@@ -955,7 +1255,7 @@ var phpResolver = {
       }
     }
     const reqRe = /\b(?:require|require_once|include|include_once)\s*\(?\s*['"]([^'"]+)['"]\s*\)?/g;
-    while ((m = reqRe.exec(clean)) !== null) {
+    while ((m = reqRe.exec(clean2)) !== null) {
       const spec = `file:${m[1]}`;
       if (!seen.has(spec)) {
         seen.add(spec);
@@ -963,7 +1263,7 @@ var phpResolver = {
       }
     }
     const symRe = /\b(?:final\s+|abstract\s+|readonly\s+)*(?:class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b/g;
-    while ((m = symRe.exec(clean)) !== null) {
+    while ((m = symRe.exec(clean2)) !== null) {
       const sym = m[1];
       if (!seenExports.has(sym)) {
         seenExports.add(sym);
@@ -978,10 +1278,10 @@ var phpResolver = {
   },
   resolve(specifier, fromFile, ctx) {
     const normalizedFrom = normalizePosixPath(fromFile);
-    const fromDir = path3.posix.dirname(normalizedFrom);
+    const fromDir = path5.posix.dirname(normalizedFrom);
     if (specifier.startsWith("file:")) {
       const rel = specifier.slice(5);
-      const joined = normalizePosixPath(path3.posix.join(fromDir, rel));
+      const joined = normalizePosixPath(path5.posix.join(fromDir, rel));
       if (ctx.allFiles.has(joined) && joined !== normalizedFrom) return [joined];
       return [];
     }
@@ -989,7 +1289,7 @@ var phpResolver = {
       for (const [prefix, dir] of ctx.phpPsr4Map.entries()) {
         if (specifier.startsWith(prefix)) {
           const rest = specifier.slice(prefix.length).replace(/\\/g, "/");
-          const candidate = normalizePosixPath(path3.posix.join(dir, `${rest}.php`));
+          const candidate = normalizePosixPath(path5.posix.join(dir, `${rest}.php`));
           if (ctx.allFiles.has(candidate) && candidate !== normalizedFrom) {
             return [candidate];
           }
@@ -1012,7 +1312,7 @@ var phpResolver = {
 };
 
 // src/resolvers/python.ts
-import path4 from "node:path";
+import path6 from "node:path";
 function stripPythonCommentsAndDocstrings(source) {
   const withoutTriple = source.replace(/("""[\s\S]*?"""|'''[\s\S]*?''')/g, "");
   return withoutTriple.split("\n").map((line) => {
@@ -1037,7 +1337,7 @@ var pythonResolver = {
   id: "python",
   extensions: [".py"],
   parse(content) {
-    const clean = stripPythonCommentsAndDocstrings(content);
+    const clean2 = stripPythonCommentsAndDocstrings(content);
     const imports = [];
     const seenImports = /* @__PURE__ */ new Set();
     const exports = [];
@@ -1049,7 +1349,7 @@ var pythonResolver = {
         imports.push({ specifier: trimmed });
       }
     };
-    const lines = clean.split("\n");
+    const lines = clean2.split("\n");
     for (const rawLine of lines) {
       const line = rawLine.trim();
       const fromMatch = /^from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$/.exec(
@@ -1094,11 +1394,11 @@ var pythonResolver = {
   },
   resolve(specifier, fromFile, ctx) {
     const normalizedFrom = normalizePosixPath(fromFile);
-    const fromDir = path4.posix.dirname(normalizedFrom);
+    const fromDir = path6.posix.dirname(normalizedFrom);
     const tryPythonPath = (basePath) => {
-      const clean = normalizePosixPath(basePath);
-      if (ctx.allFiles.has(`${clean}.py`)) return `${clean}.py`;
-      if (ctx.allFiles.has(`${clean}/__init__.py`)) return `${clean}/__init__.py`;
+      const clean2 = normalizePosixPath(basePath);
+      if (ctx.allFiles.has(`${clean2}.py`)) return `${clean2}.py`;
+      if (ctx.allFiles.has(`${clean2}/__init__.py`)) return `${clean2}/__init__.py`;
       return null;
     };
     const relMatch = /^(\.+)(.*)$/.exec(specifier);
@@ -1107,24 +1407,24 @@ var pythonResolver = {
       const rest = relMatch[2];
       let targetDir = fromDir;
       for (let i = 1; i < dots; i++) {
-        targetDir = path4.posix.dirname(targetDir);
+        targetDir = path6.posix.dirname(targetDir);
       }
       if (!rest) {
-        const initPath = normalizePosixPath(path4.posix.join(targetDir, "__init__.py"));
+        const initPath = normalizePosixPath(path6.posix.join(targetDir, "__init__.py"));
         return ctx.allFiles.has(initPath) ? [initPath] : [];
       }
       const relSub = rest.replace(/\./g, "/");
-      const hit = tryPythonPath(path4.posix.join(targetDir, relSub));
+      const hit = tryPythonPath(path6.posix.join(targetDir, relSub));
       return hit ? [hit] : [];
     }
     const modPath = specifier.replace(/\./g, "/");
-    const direct = tryPythonPath(modPath) ?? tryPythonPath(path4.posix.join("src", modPath));
+    const direct = tryPythonPath(modPath) ?? tryPythonPath(path6.posix.join("src", modPath));
     return direct ? [direct] : [];
   }
 };
 
 // src/resolvers/ruby.ts
-import path5 from "node:path";
+import path7 from "node:path";
 function stripRubyComments(source) {
   return source.replace(/^=begin[\s\S]*?^=end\s*$/gm, "").replace(/#[^\n]*/g, "");
 }
@@ -1132,14 +1432,14 @@ var rubyResolver = {
   id: "ruby",
   extensions: [".rb"],
   parse(content) {
-    const clean = stripRubyComments(content);
+    const clean2 = stripRubyComments(content);
     const imports = [];
     const seen = /* @__PURE__ */ new Set();
     const exports = [];
     const seenExports = /* @__PURE__ */ new Set();
     const reqRelRe = /\brequire_relative\s*\(?\s*['"]([^'"]+)['"]\s*\)?/g;
     let m;
-    while ((m = reqRelRe.exec(clean)) !== null) {
+    while ((m = reqRelRe.exec(clean2)) !== null) {
       const spec = `rel:${m[1]}`;
       if (!seen.has(spec)) {
         seen.add(spec);
@@ -1147,7 +1447,7 @@ var rubyResolver = {
       }
     }
     const reqRe = /\brequire\s*\(?\s*['"]([^'"]+)['"]\s*\)?/g;
-    while ((m = reqRe.exec(clean)) !== null) {
+    while ((m = reqRe.exec(clean2)) !== null) {
       const spec = m[1];
       if (!seen.has(spec)) {
         seen.add(spec);
@@ -1155,7 +1455,7 @@ var rubyResolver = {
       }
     }
     const symRe = /^\s*(?:class|module)\s+([A-Z][A-Za-z0-9_:]*)/gm;
-    while ((m = symRe.exec(clean)) !== null) {
+    while ((m = symRe.exec(clean2)) !== null) {
       const sym = m[1];
       if (!seenExports.has(sym)) {
         seenExports.add(sym);
@@ -1170,24 +1470,24 @@ var rubyResolver = {
   },
   resolve(specifier, fromFile, ctx) {
     const normalizedFrom = normalizePosixPath(fromFile);
-    const fromDir = path5.posix.dirname(normalizedFrom);
+    const fromDir = path7.posix.dirname(normalizedFrom);
     const tryRb = (candidate) => {
-      const clean = normalizePosixPath(candidate);
-      if (ctx.allFiles.has(clean)) return clean;
-      if (ctx.allFiles.has(`${clean}.rb`)) return `${clean}.rb`;
+      const clean2 = normalizePosixPath(candidate);
+      if (ctx.allFiles.has(clean2)) return clean2;
+      if (ctx.allFiles.has(`${clean2}.rb`)) return `${clean2}.rb`;
       return null;
     };
     if (specifier.startsWith("rel:")) {
       const relTarget = specifier.slice(4);
-      const hit = tryRb(path5.posix.join(fromDir, relTarget));
+      const hit = tryRb(path7.posix.join(fromDir, relTarget));
       return hit && hit !== normalizedFrom ? [hit] : [];
     }
     const candidates = [
       specifier,
-      path5.posix.join("lib", specifier),
-      path5.posix.join("app", specifier),
-      path5.posix.join("app/models", specifier),
-      path5.posix.join("app/services", specifier)
+      path7.posix.join("lib", specifier),
+      path7.posix.join("app", specifier),
+      path7.posix.join("app/models", specifier),
+      path7.posix.join("app/services", specifier)
     ];
     for (const c of candidates) {
       const hit = tryRb(c);
@@ -1198,7 +1498,7 @@ var rubyResolver = {
 };
 
 // src/resolvers/rust.ts
-import path6 from "node:path";
+import path8 from "node:path";
 function stripRustComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 }
@@ -1206,7 +1506,7 @@ var rustResolver = {
   id: "rust",
   extensions: [".rs"],
   parse(content) {
-    const clean = stripRustComments(content);
+    const clean2 = stripRustComments(content);
     const imports = [];
     const seen = /* @__PURE__ */ new Set();
     const exports = [];
@@ -1219,15 +1519,15 @@ var rustResolver = {
     };
     const modRe = /\b(?:pub(?:\([^)]*\))?\s+)?mod\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;/g;
     let m;
-    while ((m = modRe.exec(clean)) !== null) {
+    while ((m = modRe.exec(clean2)) !== null) {
       addImp(`mod:${m[1]}`);
     }
     const useRe = /\b(?:pub(?:\([^)]*\))?\s+)?use\s+((?:crate|super|self)(?:::[a-zA-Z0-9_]+)+)/g;
-    while ((m = useRe.exec(clean)) !== null) {
+    while ((m = useRe.exec(clean2)) !== null) {
       addImp(m[1]);
     }
     const pubRe = /^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b/gm;
-    while ((m = pubRe.exec(clean)) !== null) {
+    while ((m = pubRe.exec(clean2)) !== null) {
       const sym = m[1];
       if (!seenExports.has(sym)) {
         seenExports.add(sym);
@@ -1242,11 +1542,11 @@ var rustResolver = {
   },
   resolve(specifier, fromFile, ctx) {
     const normalizedFrom = normalizePosixPath(fromFile);
-    const fromDir = path6.posix.dirname(normalizedFrom);
+    const fromDir = path8.posix.dirname(normalizedFrom);
     const tryRustMod = (dir, modName) => {
-      const fileCandidate = normalizePosixPath(path6.posix.join(dir, `${modName}.rs`));
+      const fileCandidate = normalizePosixPath(path8.posix.join(dir, `${modName}.rs`));
       if (ctx.allFiles.has(fileCandidate)) return fileCandidate;
-      const modCandidate = normalizePosixPath(path6.posix.join(dir, modName, "mod.rs"));
+      const modCandidate = normalizePosixPath(path8.posix.join(dir, modName, "mod.rs"));
       if (ctx.allFiles.has(modCandidate)) return modCandidate;
       return null;
     };
@@ -1262,13 +1562,13 @@ var rustResolver = {
       for (let len = parts.length - 1; len >= 1; len--) {
         const segs = parts.slice(1, len + 1);
         const modName = segs[segs.length - 1];
-        const parent = path6.posix.join(crateSrc, ...segs.slice(0, -1));
+        const parent = path8.posix.join(crateSrc, ...segs.slice(0, -1));
         const hit = tryRustMod(parent, modName);
         if (hit && hit !== normalizedFrom) return [hit];
       }
     }
     if (parts[0] === "super" && parts.length >= 2) {
-      const parentDir = path6.posix.dirname(fromDir);
+      const parentDir = path8.posix.dirname(fromDir);
       const hit = tryRustMod(parentDir, parts[1]);
       if (hit && hit !== normalizedFrom) return [hit];
     }
@@ -1291,12 +1591,12 @@ var sfcResolver = {
   extensions: [".vue", ".svelte"],
   parse(content, relPath) {
     const scriptBody = extractScriptBlocks(content);
-    const parsed = parseJsTsSource(scriptBody);
+    const parsed2 = parseJsTsSource(scriptBody);
     const isVue = relPath.toLowerCase().endsWith(".vue");
     return {
       language: isVue ? "vue" : "svelte",
-      imports: parsed.imports,
-      exports: parsed.exports
+      imports: parsed2.imports,
+      exports: parsed2.exports
     };
   },
   resolve(specifier, fromFile, ctx) {
@@ -1306,6 +1606,11 @@ var sfcResolver = {
 
 // src/resolvers/index.ts
 var BUILTIN_RESOLVERS = [
+  luaResolver,
+  cFamilyResolver,
+  dartResolver,
+  swiftResolver,
+  elixirResolver,
   jsTsResolver,
   sfcResolver,
   pythonResolver,
@@ -1323,7 +1628,7 @@ for (const resolver of BUILTIN_RESOLVERS) {
   }
 }
 function getResolverForFile(filePath) {
-  const ext = path7.posix.extname(filePath.replace(/\\/g, "/")).toLowerCase();
+  const ext = path9.posix.extname(filePath.replace(/\\/g, "/")).toLowerCase();
   return EXTENSION_MAP.get(ext) ?? null;
 }
 
@@ -1579,9 +1884,9 @@ function extractBaseGitRef(repoRoot, options = {}) {
 }
 function readLocalFile(root, file) {
   try {
-    const absolute = realpathSync(path8.resolve(root, file));
-    const relative = path8.relative(root, absolute);
-    if (relative === ".." || relative.startsWith(".." + path8.sep) || path8.isAbsolute(relative)) return null;
+    const absolute = realpathSync(path10.resolve(root, file));
+    const relative = path10.relative(root, absolute);
+    if (relative === ".." || relative.startsWith(".." + path10.sep) || path10.isAbsolute(relative)) return null;
     return readFileSync(absolute);
   } catch {
     return null;
@@ -1589,8 +1894,8 @@ function readLocalFile(root, file) {
 }
 function cachedReader(read) {
   const files = /* @__PURE__ */ new Map();
-  return (path13) => {
-    const file = normalizePosixPath(path13);
+  return (path15) => {
+    const file = normalizePosixPath(path15);
     if (!files.has(file)) files.set(file, read(file));
     return files.get(file);
   };
@@ -1697,7 +2002,7 @@ function getAnalysisSnapshot(root, options, changes) {
 }
 
 // src/graph.ts
-import path9 from "node:path";
+import path11 from "node:path";
 function stripJsonCommentsAndTrailingCommas(raw) {
   let out = "";
   let inString = false;
@@ -1744,9 +2049,9 @@ function loadTsConfigPaths(allFiles, readFile) {
     const raw = readFile(cfgFile);
     if (!raw) continue;
     try {
-      const parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(raw));
-      const baseUrl = normalizePosixPath(parsed.compilerOptions?.baseUrl ?? ".");
-      const rawPaths = parsed.compilerOptions?.paths ?? {};
+      const parsed2 = JSON.parse(stripJsonCommentsAndTrailingCommas(raw));
+      const baseUrl = normalizePosixPath(parsed2.compilerOptions?.baseUrl ?? ".");
+      const rawPaths = parsed2.compilerOptions?.paths ?? {};
       const paths = Object.entries(rawPaths).map(([pattern, targets]) => ({
         pattern,
         targets: Array.isArray(targets) ? targets : []
@@ -1776,17 +2081,17 @@ function loadWorkspacePackages(allFiles, readFile) {
     try {
       const pkg = JSON.parse(raw);
       if (!pkg.name) continue;
-      const pkgDir = path9.posix.dirname(file);
+      const pkgDir = path11.posix.dirname(file);
       const preferredEntries = [
-        path9.posix.join(pkgDir, "src/index.ts"),
-        path9.posix.join(pkgDir, "src/index.tsx"),
-        path9.posix.join(pkgDir, "src/index.js"),
-        path9.posix.join(pkgDir, "index.ts"),
-        path9.posix.join(pkgDir, "index.js")
+        path11.posix.join(pkgDir, "src/index.ts"),
+        path11.posix.join(pkgDir, "src/index.tsx"),
+        path11.posix.join(pkgDir, "src/index.js"),
+        path11.posix.join(pkgDir, "index.ts"),
+        path11.posix.join(pkgDir, "index.js")
       ];
       let chosen = preferredEntries.find((candidate) => allFiles.has(candidate));
       if (!chosen && typeof pkg.main === "string") {
-        chosen = normalizePosixPath(path9.posix.join(pkgDir, pkg.main));
+        chosen = normalizePosixPath(path11.posix.join(pkgDir, pkg.main));
       }
       if (chosen) {
         map.set(pkg.name, chosen);
@@ -1833,9 +2138,9 @@ function loadPhpPsr4Map(allFiles, readFile) {
   const raw = readFile("composer.json");
   if (!raw) return void 0;
   try {
-    const parsed = JSON.parse(raw);
+    const parsed2 = JSON.parse(raw);
     const map = /* @__PURE__ */ new Map();
-    const sections = [parsed.autoload?.["psr-4"], parsed["autoload-dev"]?.["psr-4"]];
+    const sections = [parsed2.autoload?.["psr-4"], parsed2["autoload-dev"]?.["psr-4"]];
     for (const section of sections) {
       if (!section) continue;
       for (const [prefix, dirVal] of Object.entries(section)) {
@@ -1882,17 +2187,18 @@ function buildDependencyGraph(repoRoot, allFiles, readFile) {
     phpPsr4Map: loadPhpPsr4Map(allFiles, readFile),
     phpNamespaceMap: buildPhpNamespaceMap(allFiles, readFile)
   };
+  indexModules(ctx);
   for (const file of allFiles) {
     const resolver = getResolverForFile(file);
     if (!resolver) continue;
     const content = readFile(file);
     if (content === null) continue;
-    const parsed = resolver.parse(content, file);
-    languageMap.set(file, parsed.language);
-    exportsMap.set(file, parsed.exports);
+    const parsed2 = resolver.parse(content, file);
+    languageMap.set(file, parsed2.language);
+    exportsMap.set(file, parsed2.exports);
     const edges = [];
     const seenTargets = /* @__PURE__ */ new Set();
-    for (const imp of parsed.imports) {
+    for (const imp of parsed2.imports) {
       const resolvedTargets = resolver.resolve(imp.specifier, file, ctx);
       for (const target of resolvedTargets) {
         if (target === file || seenTargets.has(target)) continue;
@@ -2198,7 +2504,7 @@ function computeBlastRadius(changedPaths, graph, maxDepth = 2) {
 }
 
 // src/risks.ts
-import path10 from "node:path";
+import path12 from "node:path";
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -2271,7 +2577,7 @@ function detectBreakingExports(params) {
   return { alerts, removedByFile };
 }
 function stemWithoutExt(filePath) {
-  const base = path10.posix.basename(filePath).toLowerCase();
+  const base = path12.posix.basename(filePath).toLowerCase();
   return base.replace(/\.(test|spec)\.[a-z0-9]+$/i, "").replace(/\.[^.]+$/, "");
 }
 function collectRiskSignals(params) {
@@ -2321,7 +2627,7 @@ function collectRiskSignals(params) {
       });
     }
     if (/^(package\.json|cargo\.toml|go\.mod|pyproject\.toml|composer\.json)$/i.test(
-      path10.posix.basename(lower)
+      path12.posix.basename(lower)
     )) {
       addRisk({
         kind: "dependency-change",
@@ -2369,7 +2675,7 @@ function buildStepReason(step, cycleFiles) {
     return "Generated artifact or lockfile \u2014 safe to skim last";
   }
   if (step.cycleId !== null && cycleFiles.length > 1) {
-    const others = cycleFiles.filter((f) => f !== step.path).map((f) => path11.posix.basename(f)).slice(0, 3);
+    const others = cycleFiles.filter((f) => f !== step.path).map((f) => path13.posix.basename(f)).slice(0, 3);
     return `Circular dependency group with ${others.join(", ")}`;
   }
   const parts = [];
@@ -2378,7 +2684,7 @@ function buildStepReason(step, cycleFiles) {
       `Foundation \u2014 imported by ${step.dependedByInDiff.length} changed ${step.dependedByInDiff.length === 1 ? "file" : "files"}`
     );
   } else if (step.dependsOnInDiff.length > 0) {
-    const depNames = step.dependsOnInDiff.slice(0, 2).map((p) => path11.posix.basename(p));
+    const depNames = step.dependsOnInDiff.slice(0, 2).map((p) => path13.posix.basename(p));
     const extra = step.dependsOnInDiff.length > 2 ? ` +${step.dependsOnInDiff.length - 2} more` : "";
     parts.push(`Builds on ${depNames.join(", ")}${extra}`);
   } else {
@@ -2678,7 +2984,7 @@ function analyzeWithConfig(options = {}) {
 
 // src/formatters/markdown.ts
 import { createHash } from "node:crypto";
-import path12 from "node:path";
+import path14 from "node:path";
 var STICKY_COMMENT_MARKER = "<!-- difforder:sticky -->";
 function getGitHubDiffAnchor(filePath) {
   const digest = createHash("sha256").update(filePath, "utf8").digest("hex");
@@ -2707,7 +3013,7 @@ function buildMermaidDiagram(result, maxNodes) {
   lines.push("  classDef blast fill:#fff7ed,stroke:#ea580c,stroke-dasharray: 4 3,color:#7c2d12;");
   for (const step of shownSteps) {
     const id = idMap.get(step.path);
-    const label = escapeMermaidLabel(`${step.index}. ${path12.posix.basename(step.path)}`);
+    const label = escapeMermaidLabel(`${step.index}. ${path14.posix.basename(step.path)}`);
     lines.push(`  ${id}["${label}"]:::${step.layer}`);
   }
   let edgeCount = 0;
@@ -2722,7 +3028,7 @@ function buildMermaidDiagram(result, maxNodes) {
   const directBlast = result.blastRadius.filter((b) => b.distance === 1).slice(0, 5);
   directBlast.forEach((entry, idx) => {
     const bId = `B${idx + 1}`;
-    const label = escapeMermaidLabel(`untouched: ${path12.posix.basename(entry.path)}`);
+    const label = escapeMermaidLabel(`untouched: ${path14.posix.basename(entry.path)}`);
     lines.push(`  ${bId}["${label}"]:::blast`);
     for (const dep of entry.directDepsChanged) {
       const depId = idMap.get(dep);

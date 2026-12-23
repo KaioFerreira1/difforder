@@ -108,6 +108,10 @@ npm install -g difforder
 
 ## Supported languages
 
+17 languages, plus script blocks in Vue and Svelte. These are static, best-effort
+resolvers. Dynamic paths, custom build settings and compiler-specific resolution
+can produce missing or extra edges. Use alerts alongside builds and tests.
+
 | Language | What gets resolved |
 | :--- | :--- |
 | TypeScript / JavaScript | `import`, `import type`, `export ... from`, `require()`, dynamic `import()`, NodeNext `.js -> .ts`, `tsconfig.json` `paths`/`baseUrl`, monorepo workspaces |
@@ -119,6 +123,11 @@ npm install -g difforder
 | Java / Kotlin | `package` / `import` across `.java`, `.kt`, `.kts` |
 | Ruby | `require_relative`, `require` under `lib/` and `app/` |
 | PHP | `use` statements via `composer.json` PSR-4 and `namespace` fallback |
+| C / C++ | Local `#include` directives (sibling, root, `include/`, `src/`) and named C++ module imports |
+| Swift | Swift package targets under `Sources/<Target>/`, including `@testable import` |
+| Dart | Relative `import`, `export`, `part` and local `package:` paths from `pubspec.yaml` |
+| Elixir | `alias`, grouped aliases, `import`, `require` and `use` against local `defmodule` declarations |
+| Lua / Luau | Literal `require` paths, dotted modules, `init` files, `script.Parent` chains, child lookups, `.luaurc` aliases and mapped `*.project.json` tree paths |
 
 ## GitHub Action
 
@@ -231,7 +240,7 @@ npm run demo
 
 ## Contributing
 
-PRs and issues are welcome, especially new language resolvers (Swift, Elixir, Dart, C/C++). See [CONTRIBUTING.md](CONTRIBUTING.md).
+PRs and issues are welcome, especially resolver fixtures for real-world projects. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
