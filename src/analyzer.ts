@@ -1,0 +1,337 @@
+import path from 'node:path';
+import {
+  createRepoFileReader,
+  getChangedFilesFromGit,
+  getRepoRoot,
+  getTrackedFiles
+} from './git.js';
+import {
+  buildDependencyGraph,
+  computeBlastRadius,
+  computeTopologicalOrder,
+  countDependencyInversions
+} from './graph.js';
+import {
+  LAYER_METADATA,
+  classifyLayer,
+  estimateReadingMinutes,
+  isGeneratedFile,
+  normalizePosixPath
+} from './layers.js';
+import type {
+  AnalysisOptions,
+  AnalysisResult,
+  ChangedFileInput,
+  OrderedStep,
+  ReviewPhase
+} from './types.js';
+
+function buildStepReason(
+  step: Omit<OrderedStep, 'reason'>,
+  cycleFiles: string[]
+): string {
+  if (step.generated) {
+    return 'Generated artifact or lockfile — safe to skim last';
+  }
+  if (step.cycleId !== null && cycleFiles.length > 1) {
+    const others = cycleFiles
+      .filter((f) => f !== step.path)
+      .map((f) => path.posix.basename(f))
+      .slice(0, 3);
+    return `Circular dependency group with ${others.join(', ')}`;
+  }
+
+  const parts: string[] = [];
+
+  if (step.dependedByInDiff.length > 0 && step.dependsOnInDiff.length === 0) {
+    parts.push(
+      `Foundation — imported by ${step.dependedByInDiff.length} changed ${
+        step.dependedByInDiff.length === 1 ? 'file' : 'files'
+      }`
+    );
+  } else if (step.dependsOnInDiff.length > 0) {
+    const depNames = step.dependsOnInDiff
+      .slice(0, 2)
+      .map((p) => path.posix.basename(p));
+    const extra =
+      step.dependsOnInDiff.length > 2 ? ` +${step.dependsOnInDiff.length - 2} more` : '';
+    parts.push(`Builds on ${depNames.join(', ')}${extra}`);
+  } else {
+    parts.push(LAYER_METADATA[step.layer].label);
+  }
+
+  if (step.untouchedDependentsCount > 0) {
+    parts.push(
+      `impacts ${step.untouchedDependentsCount} untouched ${
+        step.untouchedDependentsCount === 1 ? 'file' : 'files'
+      }`
+    );
+  }
+
+  return parts.join(' • ');
+}
+
+function getPhaseBucket(layer: OrderedStep['layer']): {
+  id: string;
+  order: number;
+  title: string;
+  description: string;
+} {
+  switch (layer) {
+    case 'config':
+    case 'types':
+      return {
+        id: 'foundations',
+        order: 0,
+        title: 'Foundations, Config & Contracts',
+        description: 'Schemas, manifests, and shared types imported by downstream modules.'
+      };
+    case 'core':
+      return {
+        id: 'core',
+        order: 1,
+        title: 'Core Logic & Domain',
+        description: 'Core modules and internal utilities in bottom-up dependency order.'
+      };
+    case 'service':
+    case 'ui':
+      return {
+        id: 'integration',
+        order: 2,
+        title: 'Services, Handlers & UI',
+        description: 'Application workflows, API handlers, UI components, and entrypoints.'
+      };
+    case 'test':
+    case 'docs':
+      return {
+        id: 'verification',
+        order: 3,
+        title: 'Tests & Documentation',
+        description: 'Automated tests verifying the changes above, plus docs.'
+      };
+    case 'generated':
+      return {
+        id: 'generated',
+        order: 4,
+        title: 'Generated & Lockfiles',
+        description: 'Auto-generated artifacts and lockfiles placed last.'
+      };
+  }
+}
+
+/**
+ * Groups topologically sorted steps into readable review phases while strictly
+ * preserving the 1..N dependency order (never emitting step #k before its dependencies).
+ */
+function groupStepsIntoPhases(steps: OrderedStep[]): ReviewPhase[] {
+  const phases: Array<ReviewPhase & { _order: number }> = [];
+
+  for (const step of steps) {
+    const bucket = getPhaseBucket(step.layer);
+    const current = phases[phases.length - 1];
+
+    if (!current) {
+      phases.push({
+        id: bucket.id,
+        title: bucket.title,
+        description: bucket.description,
+        steps: [step],
+        _order: bucket.order
+      });
+      continue;
+    }
+
+    // Never jump backwards in phase order (preserves strict topological 1..N ordering)
+    if (bucket.order <= current._order) {
+      current.steps.push(step);
+    } else {
+      phases.push({
+        id: bucket.id,
+        title: bucket.title,
+        description: bucket.description,
+        steps: [step],
+        _order: bucket.order
+      });
+    }
+  }
+
+  return phases.map((p, idx) => ({
+    id: p.id,
+    title: `${idx + 1}. ${p.title}`,
+    description: p.description,
+    steps: p.steps
+  }));
+}
+
+export interface AnalyzeChangedFilesParams {
+  repoRoot: string;
+  refSpec: string;
+  changedFiles: ChangedFileInput[];
+  allFiles: Set<string>;
+  readFile: (relPath: string) => string | null;
+  maxBlastRadiusDepth?: number;
+}
+
+/**
+ * Pure analysis entry point usable both from git repos and in-memory test fixtures.
+ */
+export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): AnalysisResult {
+  const {
+    repoRoot,
+    refSpec,
+    changedFiles,
+    allFiles,
+    readFile,
+    maxBlastRadiusDepth = 2
+  } = params;
+
+  // Ensure every changed file is present in `allFiles` so newly added/untracked files resolve cleanly
+  const effectiveAllFiles = new Set<string>(allFiles);
+  const changedByPath = new Map<string, ChangedFileInput>();
+  for (const cf of changedFiles) {
+    const norm = normalizePosixPath(cf.path);
+    const normalizedInput: ChangedFileInput = { ...cf, path: norm };
+    changedByPath.set(norm, normalizedInput);
+    if (cf.status !== 'D') {
+      effectiveAllFiles.add(norm);
+    }
+  }
+
+  const graph = buildDependencyGraph(repoRoot, effectiveAllFiles, readFile);
+  const normalizedChangedList = Array.from(changedByPath.values());
+  const topo = computeTopologicalOrder(normalizedChangedList, graph);
+
+  const changedSet = new Set(changedByPath.keys());
+  const blastRadius = computeBlastRadius(changedSet, graph, maxBlastRadiusDepth);
+
+  // Build quick lookups for in-diff edges
+  const dependsOnInDiffMap = new Map<string, string[]>();
+  const dependedByInDiffMap = new Map<string, string[]>();
+  for (const edge of topo.internalEdges) {
+    const deps = dependsOnInDiffMap.get(edge.from) ?? [];
+    deps.push(edge.to);
+    dependsOnInDiffMap.set(edge.from, deps);
+
+    const rev = dependedByInDiffMap.get(edge.to) ?? [];
+    rev.push(edge.from);
+    dependedByInDiffMap.set(edge.to, rev);
+  }
+
+  const cycleById = new Map<number, string[]>();
+  for (const c of topo.cycles) {
+    cycleById.set(c.id, c.files);
+  }
+
+  const steps: OrderedStep[] = topo.orderedPaths.map((filePath, idx) => {
+    const input = changedByPath.get(filePath)!;
+    const layer = classifyLayer(filePath);
+    const generated = isGeneratedFile(filePath);
+    const allDependents = graph.dependentsMap.get(filePath) ?? new Set<string>();
+    const untouchedDependentsCount = Array.from(allDependents).filter(
+      (d) => !changedSet.has(d)
+    ).length;
+
+    const cycleId = topo.fileToCycleId.get(filePath) ?? null;
+    const dependsOnInDiff = (dependsOnInDiffMap.get(filePath) ?? []).sort();
+    const dependedByInDiff = (dependedByInDiffMap.get(filePath) ?? []).sort();
+    const estimatedMinutes = estimateReadingMinutes(
+      input.additions,
+      input.deletions,
+      generated,
+      input.binary
+    );
+
+    const baseStep: Omit<OrderedStep, 'reason'> = {
+      index: idx + 1,
+      path: filePath,
+      oldPath: input.oldPath,
+      status: input.status,
+      additions: input.additions,
+      deletions: input.deletions,
+      binary: input.binary,
+      generated,
+      layer,
+      language: graph.languageMap.get(filePath) ?? null,
+      cycleId,
+      dependsOnInDiff,
+      dependedByInDiff,
+      untouchedDependentsCount,
+      exportedSymbols: (graph.exportsMap.get(filePath) ?? []).slice(0, 8),
+      estimatedMinutes,
+      diffText: input.diffText
+    };
+
+    return {
+      ...baseStep,
+      reason: buildStepReason(baseStep, cycleId ? (cycleById.get(cycleId) ?? []) : [])
+    };
+  });
+
+  const alphabeticalOrder = [...changedSet].sort((a, b) => a.localeCompare(b));
+  const alphabeticalInversions = countDependencyInversions(
+    alphabeticalOrder,
+    topo.internalEdges
+  );
+  const remainingInversions = countDependencyInversions(
+    topo.orderedPaths,
+    topo.internalEdges
+  );
+
+  const totalAdditions = steps.reduce((acc, s) => acc + s.additions, 0);
+  const totalDeletions = steps.reduce((acc, s) => acc + s.deletions, 0);
+  const generatedFiles = steps.filter((s) => s.generated).length;
+  const reviewableFiles = steps.length - generatedFiles;
+  const estimatedMinutes = Math.max(
+    steps.length > 0 ? 1 : 0,
+    Math.round(steps.reduce((acc, s) => acc + s.estimatedMinutes, 0))
+  );
+
+  const highImpactFiles = steps
+    .filter(
+      (s) =>
+        !s.generated &&
+        (s.dependedByInDiff.length + s.untouchedDependentsCount >= 3 ||
+          s.untouchedDependentsCount >= 2)
+    )
+    .map((s) => s.path);
+
+  return {
+    repoRoot,
+    refSpec,
+    generatedAt: new Date().toISOString(),
+    totalFiles: steps.length,
+    reviewableFiles,
+    generatedFiles,
+    totalAdditions,
+    totalDeletions,
+    estimatedMinutes,
+    steps,
+    phases: groupStepsIntoPhases(steps),
+    edges: topo.internalEdges,
+    cycles: topo.cycles,
+    blastRadius,
+    highImpactFiles,
+    alphabeticalInversions,
+    remainingInversions
+  };
+}
+
+/**
+ * Analyzes a Git repository diff and returns a dependency-ordered review guide.
+ */
+export function analyzeDiff(options: AnalysisOptions = {}): AnalysisResult {
+  const cwd = options.cwd ?? process.cwd();
+  const repoRoot = getRepoRoot(cwd);
+  const trackedFiles = getTrackedFiles(repoRoot);
+  const { files, refSpec } = getChangedFilesFromGit(repoRoot, options);
+  const readFile = createRepoFileReader(repoRoot, options);
+
+  return analyzeChangedFiles({
+    repoRoot,
+    refSpec,
+    changedFiles: files,
+    allFiles: trackedFiles,
+    readFile,
+    maxBlastRadiusDepth: options.maxBlastRadiusDepth
+  });
+}

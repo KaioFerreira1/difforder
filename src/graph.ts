@@ -1,0 +1,578 @@
+import path from 'node:path';
+import { classifyLayer, getLayerRank, normalizePosixPath } from './layers.js';
+import { extractCSharpNamespace } from './resolvers/csharp.js';
+import { getResolverForFile } from './resolvers/index.js';
+import type {
+  BlastRadiusEntry,
+  ChangedFileInput,
+  CycleGroup,
+  DependencyEdge,
+  ResolverContext,
+  TsConfigPaths
+} from './types.js';
+
+export interface RepoDependencyGraph {
+  importsMap: Map<string, DependencyEdge[]>;
+  dependentsMap: Map<string, Set<string>>;
+  exportsMap: Map<string, string[]>;
+  languageMap: Map<string, string>;
+}
+
+function stripJsonCommentsAndTrailingCommas(raw: string): string {
+  let out = '';
+  let inString = false;
+  let i = 0;
+
+  while (i < raw.length) {
+    const ch = raw[i]!;
+    if (inString) {
+      out += ch;
+      if (ch === '\\' && i + 1 < raw.length) {
+        out += raw[i + 1]!;
+        i += 2;
+        continue;
+      }
+      if (ch === '"') inString = false;
+      i++;
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i++;
+      continue;
+    }
+
+    if (ch === '/' && raw[i + 1] === '/') {
+      i += 2;
+      while (i < raw.length && raw[i] !== '\n') i++;
+      continue;
+    }
+
+    if (ch === '/' && raw[i + 1] === '*') {
+      i += 2;
+      while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
+
+export function loadTsConfigPaths(
+  allFiles: Set<string>,
+  readFile: (relPath: string) => string | null
+): TsConfigPaths | undefined {
+  const candidates = ['tsconfig.json', 'tsconfig.base.json', 'jsconfig.json'];
+  for (const cfgFile of candidates) {
+    if (!allFiles.has(cfgFile)) continue;
+    const raw = readFile(cfgFile);
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(raw)) as {
+        compilerOptions?: {
+          baseUrl?: string;
+          paths?: Record<string, string[]>;
+        };
+      };
+      const baseUrl = normalizePosixPath(parsed.compilerOptions?.baseUrl ?? '.');
+      const rawPaths = parsed.compilerOptions?.paths ?? {};
+      const paths = Object.entries(rawPaths).map(([pattern, targets]) => ({
+        pattern,
+        targets: Array.isArray(targets) ? targets : []
+      }));
+      if (paths.length > 0 || baseUrl !== '.') {
+        return { baseUrl, paths };
+      }
+    } catch {
+      // Malformed tsconfig should never crash analysis
+    }
+  }
+  return undefined;
+}
+
+export function loadGoModulePath(
+  allFiles: Set<string>,
+  readFile: (relPath: string) => string | null
+): string | null {
+  if (!allFiles.has('go.mod')) return null;
+  const raw = readFile('go.mod');
+  if (!raw) return null;
+  const match = /^\s*module\s+([^\s]+)/m.exec(raw);
+  return match ? match[1]! : null;
+}
+
+export function loadWorkspacePackages(
+  allFiles: Set<string>,
+  readFile: (relPath: string) => string | null
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const file of allFiles) {
+    if (file === 'package.json' || !file.endsWith('/package.json')) continue;
+    if (file.includes('node_modules/')) continue;
+    const raw = readFile(file);
+    if (!raw) continue;
+    try {
+      const pkg = JSON.parse(raw) as {
+        name?: string;
+        main?: string;
+        module?: string;
+        exports?: unknown;
+      };
+      if (!pkg.name) continue;
+      const pkgDir = path.posix.dirname(file);
+      const preferredEntries = [
+        path.posix.join(pkgDir, 'src/index.ts'),
+        path.posix.join(pkgDir, 'src/index.tsx'),
+        path.posix.join(pkgDir, 'src/index.js'),
+        path.posix.join(pkgDir, 'index.ts'),
+        path.posix.join(pkgDir, 'index.js')
+      ];
+      let chosen = preferredEntries.find((candidate) => allFiles.has(candidate));
+      if (!chosen && typeof pkg.main === 'string') {
+        chosen = normalizePosixPath(path.posix.join(pkgDir, pkg.main));
+      }
+      if (chosen) {
+        map.set(pkg.name, chosen);
+      }
+    } catch {
+      // Ignore malformed package.json
+    }
+  }
+  return map;
+}
+
+export function buildCSharpNamespaceMap(
+  allFiles: Set<string>,
+  readFile: (relPath: string) => string | null
+): Map<string, string[]> | undefined {
+  const csFiles = Array.from(allFiles).filter((f) => f.endsWith('.cs'));
+  if (csFiles.length === 0) return undefined;
+
+  const map = new Map<string, string[]>();
+  for (const file of csFiles) {
+    const content = readFile(file);
+    if (!content) continue;
+    const ns = extractCSharpNamespace(content);
+    if (!ns) continue;
+    const list = map.get(ns) ?? [];
+    list.push(file);
+    map.set(ns, list);
+  }
+  return map;
+}
+
+export function buildDependencyGraph(
+  repoRoot: string,
+  allFiles: Set<string>,
+  readFile: (relPath: string) => string | null
+): RepoDependencyGraph {
+  const importsMap = new Map<string, DependencyEdge[]>();
+  const dependentsMap = new Map<string, Set<string>>();
+  const exportsMap = new Map<string, string[]>();
+  const languageMap = new Map<string, string>();
+
+  const ctx: ResolverContext = {
+    repoRoot,
+    allFiles,
+    readFile,
+    tsconfigPaths: loadTsConfigPaths(allFiles, readFile),
+    goModulePath: loadGoModulePath(allFiles, readFile),
+    workspacePackages: loadWorkspacePackages(allFiles, readFile),
+    csharpNamespaceMap: buildCSharpNamespaceMap(allFiles, readFile)
+  };
+
+  for (const file of allFiles) {
+    const resolver = getResolverForFile(file);
+    if (!resolver) continue;
+
+    const content = readFile(file);
+    if (content === null) continue;
+
+    const parsed = resolver.parse(content, file);
+    languageMap.set(file, parsed.language);
+    exportsMap.set(file, parsed.exports);
+
+    const edges: DependencyEdge[] = [];
+    const seenTargets = new Set<string>();
+
+    for (const imp of parsed.imports) {
+      const resolvedTargets = resolver.resolve(imp.specifier, file, ctx);
+      for (const target of resolvedTargets) {
+        if (target === file || seenTargets.has(target)) continue;
+        seenTargets.add(target);
+        edges.push({
+          from: file,
+          to: target,
+          specifier: imp.specifier,
+          isTypeOnly: imp.isTypeOnly
+        });
+
+        let depSet = dependentsMap.get(target);
+        if (!depSet) {
+          depSet = new Set<string>();
+          dependentsMap.set(target, depSet);
+        }
+        depSet.add(file);
+      }
+    }
+
+    importsMap.set(file, edges);
+  }
+
+  return {
+    importsMap,
+    dependentsMap,
+    exportsMap,
+    languageMap
+  };
+}
+
+/**
+ * Tarjan's Strongly Connected Components (SCC) algorithm.
+ * Returns components in deterministic order; any SCC with >1 file represents a circular dependency.
+ */
+export function findStronglyConnectedComponents(
+  nodes: string[],
+  adjacency: Map<string, string[]>
+): string[][] {
+  let indexCounter = 0;
+  const indices = new Map<string, number>();
+  const lowlink = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const components: string[][] = [];
+
+  const sortedNodes = [...nodes].sort();
+
+  function strongConnect(v: string): void {
+    indices.set(v, indexCounter);
+    lowlink.set(v, indexCounter);
+    indexCounter++;
+    stack.push(v);
+    onStack.add(v);
+
+    const neighbors = [...(adjacency.get(v) ?? [])].sort();
+    for (const w of neighbors) {
+      if (!indices.has(w)) {
+        strongConnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v)!, indices.get(w)!));
+      }
+    }
+
+    if (lowlink.get(v) === indices.get(v)) {
+      const scc: string[] = [];
+      let w: string;
+      do {
+        w = stack.pop()!;
+        onStack.delete(w);
+        scc.push(w);
+      } while (w !== v);
+      scc.sort();
+      components.push(scc);
+    }
+  }
+
+  for (const node of sortedNodes) {
+    if (!indices.has(node)) {
+      strongConnect(node);
+    }
+  }
+
+  return components;
+}
+
+export interface TopoSortOutput {
+  orderedPaths: string[];
+  cycles: CycleGroup[];
+  fileToCycleId: Map<string, number>;
+  internalEdges: DependencyEdge[];
+}
+
+/**
+ * Computes a deterministic bottom-up topological reading order over changed files:
+ * If file A imports file B, then B is guaranteed to appear before A (unless A and B
+ * are mutually recursive in a strongly connected component).
+ *
+ * Ties among ready nodes are broken by architectural layer -> fan-in -> diff size -> path.
+ */
+export function computeTopologicalOrder(
+  changedFiles: ChangedFileInput[],
+  graph: RepoDependencyGraph
+): TopoSortOutput {
+  const fileMap = new Map<string, ChangedFileInput>();
+  for (const f of changedFiles) {
+    fileMap.set(normalizePosixPath(f.path), f);
+  }
+
+  const allChangedPaths = Array.from(fileMap.keys());
+  const changedSet = new Set(allChangedPaths);
+
+  // Separate generated/lockfiles so they are always placed at the end
+  const reviewablePaths: string[] = [];
+  const generatedPaths: string[] = [];
+  for (const p of allChangedPaths) {
+    if (classifyLayer(p) === 'generated') {
+      generatedPaths.push(p);
+    } else {
+      reviewablePaths.push(p);
+    }
+  }
+  generatedPaths.sort();
+
+  const reviewableSet = new Set(reviewablePaths);
+
+  // Internal dependency edges among changed files (`from` imports `to`)
+  const internalEdges: DependencyEdge[] = [];
+  const importAdj = new Map<string, string[]>();
+
+  for (const p of reviewablePaths) {
+    const edges = graph.importsMap.get(p) ?? [];
+    const targets: string[] = [];
+    for (const edge of edges) {
+      if (reviewableSet.has(edge.to)) {
+        internalEdges.push(edge);
+        targets.push(edge.to);
+      }
+    }
+    importAdj.set(p, targets);
+  }
+
+  // Detect cycles via Tarjan SCC
+  const sccs = findStronglyConnectedComponents(reviewablePaths, importAdj);
+  const nodeToScc = new Map<string, number>();
+  const cycles: CycleGroup[] = [];
+  const fileToCycleId = new Map<string, number>();
+
+  sccs.forEach((members, sccIdx) => {
+    for (const m of members) {
+      nodeToScc.set(m, sccIdx);
+    }
+    if (members.length > 1) {
+      const cycleId = cycles.length + 1;
+      cycles.push({ id: cycleId, files: members });
+      for (const m of members) {
+        fileToCycleId.set(m, cycleId);
+      }
+    }
+  });
+
+  // Build prerequisite DAG between SCCs:
+  // If `from` imports `to`, then `scc(to)` MUST be read BEFORE `scc(from)` => edge `scc(to) -> scc(from)`.
+  const sccNext = new Map<number, Set<number>>();
+  const inDegree = new Map<number, number>();
+  for (let i = 0; i < sccs.length; i++) {
+    sccNext.set(i, new Set());
+    inDegree.set(i, 0);
+  }
+
+  for (const edge of internalEdges) {
+    const fromScc = nodeToScc.get(edge.from)!;
+    const toScc = nodeToScc.get(edge.to)!;
+    if (fromScc === toScc) continue;
+    const nextSet = sccNext.get(toScc)!;
+    if (!nextSet.has(fromScc)) {
+      nextSet.add(fromScc);
+      inDegree.set(fromScc, (inDegree.get(fromScc) ?? 0) + 1);
+    }
+  }
+
+  // Precompute metrics per file for tie-breaking
+  const filePriorityKey = (p: string): {
+    layerRank: number;
+    fanIn: number;
+    churn: number;
+    path: string;
+  } => {
+    const info = fileMap.get(p)!;
+    const layerRank = getLayerRank(classifyLayer(p));
+    const totalDependents = graph.dependentsMap.get(p)?.size ?? 0;
+    const inDiffDependents = Array.from(graph.dependentsMap.get(p) ?? []).filter((d) =>
+      changedSet.has(d)
+    ).length;
+    // Weight in-diff dependents slightly more than untouched dependents
+    const fanIn = inDiffDependents * 3 + totalDependents;
+    const churn = info.additions + info.deletions;
+    return { layerRank, fanIn, churn, path: p };
+  };
+
+  const compareFile = (a: string, b: string): number => {
+    const ka = filePriorityKey(a);
+    const kb = filePriorityKey(b);
+    if (ka.layerRank !== kb.layerRank) return ka.layerRank - kb.layerRank;
+    if (ka.fanIn !== kb.fanIn) return kb.fanIn - ka.fanIn;
+    if (ka.churn !== kb.churn) return ka.churn - kb.churn;
+    return ka.path.localeCompare(kb.path);
+  };
+
+  const sccPriorityKey = (sccIdx: number): {
+    minLayerRank: number;
+    maxFanIn: number;
+    totalChurn: number;
+    firstPath: string;
+  } => {
+    const members = sccs[sccIdx]!;
+    let minLayerRank = Number.POSITIVE_INFINITY;
+    let maxFanIn = 0;
+    let totalChurn = 0;
+    for (const m of members) {
+      const k = filePriorityKey(m);
+      if (k.layerRank < minLayerRank) minLayerRank = k.layerRank;
+      if (k.fanIn > maxFanIn) maxFanIn = k.fanIn;
+      totalChurn += k.churn;
+    }
+    return {
+      minLayerRank,
+      maxFanIn,
+      totalChurn,
+      firstPath: members[0]!
+    };
+  };
+
+  const compareScc = (a: number, b: number): number => {
+    const ka = sccPriorityKey(a);
+    const kb = sccPriorityKey(b);
+    if (ka.minLayerRank !== kb.minLayerRank) return ka.minLayerRank - kb.minLayerRank;
+    if (ka.maxFanIn !== kb.maxFanIn) return kb.maxFanIn - ka.maxFanIn;
+    if (ka.totalChurn !== kb.totalChurn) return ka.totalChurn - kb.totalChurn;
+    return ka.firstPath.localeCompare(kb.firstPath);
+  };
+
+  // Priority-based Kahn's topological sort
+  const ready: number[] = [];
+  for (let i = 0; i < sccs.length; i++) {
+    if ((inDegree.get(i) ?? 0) === 0) {
+      ready.push(i);
+    }
+  }
+
+  const orderedPaths: string[] = [];
+
+  while (ready.length > 0) {
+    ready.sort(compareScc);
+    const current = ready.shift()!;
+    const members = [...sccs[current]!].sort(compareFile);
+    orderedPaths.push(...members);
+
+    for (const nextScc of sccNext.get(current) ?? []) {
+      const deg = (inDegree.get(nextScc) ?? 1) - 1;
+      inDegree.set(nextScc, deg);
+      if (deg === 0) {
+        ready.push(nextScc);
+      }
+    }
+  }
+
+  // Append generated/lockfiles at the end
+  orderedPaths.push(...generatedPaths);
+
+  return {
+    orderedPaths,
+    cycles,
+    fileToCycleId,
+    internalEdges
+  };
+}
+
+/**
+ * Counts how many dependency edges (`from` imports `to`) appear "backwards" in a given
+ * review order — i.e., the consumer is read BEFORE its dependency.
+ */
+export function countDependencyInversions(
+  order: string[],
+  internalEdges: DependencyEdge[]
+): number {
+  const pos = new Map<string, number>();
+  order.forEach((p, idx) => pos.set(p, idx));
+
+  let inversions = 0;
+  for (const edge of internalEdges) {
+    const consumerPos = pos.get(edge.from);
+    const depPos = pos.get(edge.to);
+    if (consumerPos !== undefined && depPos !== undefined && consumerPos < depPos) {
+      inversions++;
+    }
+  }
+  return inversions;
+}
+
+/**
+ * BFS over reverse dependency edges (`dependentsMap`) to find untouched files in the
+ * repository that depend directly (distance 1) or transitively (distance <= maxDepth)
+ * on the changed files.
+ */
+export function computeBlastRadius(
+  changedPaths: Set<string>,
+  graph: RepoDependencyGraph,
+  maxDepth = 2
+): BlastRadiusEntry[] {
+  const visitedDistance = new Map<string, number>();
+  const directTriggers = new Map<string, Set<string>>();
+  const queue: Array<{ file: string; distance: number; rootChanged: string }> = [];
+
+  for (const changed of changedPaths) {
+    const directDeps = graph.dependentsMap.get(changed);
+    if (!directDeps) continue;
+    for (const dep of directDeps) {
+      if (changedPaths.has(dep)) continue;
+      let triggers = directTriggers.get(dep);
+      if (!triggers) {
+        triggers = new Set<string>();
+        directTriggers.set(dep, triggers);
+      }
+      triggers.add(changed);
+      if (!visitedDistance.has(dep)) {
+        visitedDistance.set(dep, 1);
+        queue.push({ file: dep, distance: 1, rootChanged: changed });
+      }
+    }
+  }
+
+  let head = 0;
+  while (head < queue.length) {
+    const { file, distance, rootChanged } = queue[head++]!;
+    if (distance >= maxDepth) continue;
+
+    const nextDeps = graph.dependentsMap.get(file);
+    if (!nextDeps) continue;
+    for (const next of nextDeps) {
+      if (changedPaths.has(next)) continue;
+      if (!visitedDistance.has(next)) {
+        visitedDistance.set(next, distance + 1);
+        const triggers = directTriggers.get(next) ?? new Set<string>();
+        triggers.add(rootChanged);
+        directTriggers.set(next, triggers);
+        queue.push({ file: next, distance: distance + 1, rootChanged });
+      }
+    }
+  }
+
+  const entries: BlastRadiusEntry[] = [];
+  for (const [file, distance] of visitedDistance.entries()) {
+    entries.push({
+      path: file,
+      directDepsChanged: Array.from(directTriggers.get(file) ?? []).sort(),
+      distance,
+      layer: classifyLayer(file)
+    });
+  }
+
+  entries.sort((a, b) => {
+    if (a.distance !== b.distance) return a.distance - b.distance;
+    if (a.directDepsChanged.length !== b.directDepsChanged.length) {
+      return b.directDepsChanged.length - a.directDepsChanged.length;
+    }
+    const rankDiff = getLayerRank(a.layer) - getLayerRank(b.layer);
+    if (rankDiff !== 0) return rankDiff;
+    return a.path.localeCompare(b.path);
+  });
+
+  return entries;
+}
