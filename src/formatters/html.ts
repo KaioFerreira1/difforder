@@ -18,10 +18,22 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export interface HtmlFormatOptions {
+  liveServer?: {
+    token: string;
+    initialRepo: string | null;
+    defaultScanRoot: string;
+  };
+}
+
 /**
  * Generates a self-contained, zero-CDN, single-file interactive HTML review walkthrough.
+ * When `options.liveServer` is provided, activates the localhost project & diff-range picker.
  */
-export function formatHtml(result: AnalysisResult): string {
+export function formatHtml(
+  result: AnalysisResult,
+  options: HtmlFormatOptions = {}
+): string {
   const payload = {
     refSpec: result.refSpec,
     generatedAt: result.generatedAt,
@@ -48,7 +60,8 @@ export function formatHtml(result: AnalysisResult): string {
       stepPaths: p.steps.map((s) => s.path)
     })),
     layerMeta: LAYER_METADATA,
-    steps: result.steps
+    steps: result.steps,
+    liveServer: options.liveServer ?? null
   };
 
   const title = escapeHtml(`difforder — ${result.refSpec}`);
@@ -292,6 +305,54 @@ export function formatHtml(result: AnalysisResult): string {
       border-color: rgba(52, 211, 153, 0.35);
       color: var(--green);
     }
+
+    /* Live Localhost Project Switcher Bar */
+    .live-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 20px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .live-bar.visible { display: flex; }
+    .live-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex: 1;
+      min-width: 260px;
+    }
+    .live-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .live-select, .live-path-input {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      max-width: 340px;
+    }
+    .live-select:focus, .live-path-input:focus { outline: none; border-color: var(--accent); }
+    .live-path-input { width: 260px; }
+    .live-status {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .live-status.error { color: var(--red); }
 
     /* Breaking Export Alert Strip */
     .breaking-strip {
@@ -865,6 +926,22 @@ export function formatHtml(result: AnalysisResult): string {
     </div>
   </header>
 
+  <div class="live-bar" id="liveBar">
+    <div class="live-group">
+      <span class="live-label">Project</span>
+      <select id="repoSelect" class="live-select" aria-label="Select Git repository"></select>
+      <span class="live-label">Diff</span>
+      <select id="refSelect" class="live-select" aria-label="Select diff range"></select>
+      <button id="refreshLiveBtn" class="icon-btn" title="Re-analyze repository (r)">↻ Refresh</button>
+      <button id="copyMdBtn" class="icon-btn" title="Copy GitHub PR Markdown comment">Copy PR MD</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+      <input id="scanRootInput" class="live-path-input" type="text" placeholder="Folder to scan or repo path…" />
+      <button id="scanRootBtn" class="icon-btn primary">Scan / Open</button>
+      <span id="liveStatus" class="live-status"></span>
+    </div>
+  </div>
+
   <div id="breakingBanner"></div>
 
   <section class="graph-shell" id="graphShell">
@@ -927,8 +1004,10 @@ export function formatHtml(result: AnalysisResult): string {
   <script id="difforder-data" type="application/json">${safeJsonForScriptTag(payload)}</script>
   <script>
     (function () {
-      const DATA = JSON.parse(document.getElementById('difforder-data').textContent);
-      const storageKey = 'difforder-reviewed:' + DATA.refSpec;
+      let DATA = JSON.parse(document.getElementById('difforder-data').textContent);
+      const LIVE = DATA.liveServer || null;
+      let latestMarkdown = '';
+      let storageKey = 'difforder-reviewed:' + DATA.refSpec;
       let reviewed = new Set(JSON.parse(localStorage.getItem(storageKey) || '[]'));
       let mode = 'topo';
       let diffView = 'unified';
@@ -937,7 +1016,7 @@ export function formatHtml(result: AnalysisResult): string {
       let hoveredPath = null;
       let currentPath = DATA.steps[0] ? DATA.steps[0].path : null;
 
-      const stepByPath = new Map(DATA.steps.map((s) => [s.path, s]));
+      let stepByPath = new Map(DATA.steps.map((s) => [s.path, s]));
 
       function esc(str) {
         return String(str)
@@ -1737,7 +1816,196 @@ export function formatHtml(result: AnalysisResult): string {
         }
       });
 
-      renderAll();
+      function applyNewAnalysis(result, markdown) {
+        DATA = {
+          ...result,
+          phases: (result.phases || []).map((p) => ({
+            id: p.id,
+            title: p.title,
+            description: p.description,
+            stepPaths: (p.steps || []).map((s) => s.path)
+          })),
+          layerMeta: DATA.layerMeta,
+          liveServer: LIVE
+        };
+        latestMarkdown = markdown || '';
+        stepByPath = new Map(DATA.steps.map((s) => [s.path, s]));
+        storageKey = 'difforder-reviewed:' + (DATA.repoRoot || '') + ':' + DATA.refSpec;
+        reviewed = new Set(JSON.parse(localStorage.getItem(storageKey) || '[]'));
+        currentPath = DATA.steps[0] ? DATA.steps[0].path : null;
+        renderAll();
+      }
+
+      async function apiGet(url) {
+        const res = await fetch(url, {
+          headers: { 'X-Difforder-Token': LIVE.token }
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || ('HTTP ' + res.status));
+        return json;
+      }
+
+      function setLiveStatus(msg, isError) {
+        const el = document.getElementById('liveStatus');
+        if (!el) return;
+        el.textContent = msg;
+        el.className = 'live-status' + (isError ? ' error' : '');
+      }
+
+      async function initLiveStudio() {
+        if (!LIVE) return;
+        const bar = document.getElementById('liveBar');
+        bar.classList.add('visible');
+
+        const repoSelect = document.getElementById('repoSelect');
+        const refSelect = document.getElementById('refSelect');
+        const scanInput = document.getElementById('scanRootInput');
+        const scanBtn = document.getElementById('scanRootBtn');
+        const refreshBtn = document.getElementById('refreshLiveBtn');
+        const copyMdBtn = document.getElementById('copyMdBtn');
+
+        scanInput.value = LIVE.defaultScanRoot || '';
+
+        let currentPresets = [];
+        let currentCommits = [];
+
+        async function runCurrentAnalysis() {
+          const repo = repoSelect.value;
+          if (!repo) return;
+          const sel = refSelect.value;
+          const preset = currentPresets.find((p) => p.id === sel);
+          const params = new URLSearchParams({ repo });
+          if (preset) {
+            if (preset.staged) params.set('staged', '1');
+            else if (preset.ref) params.set('ref', preset.ref);
+          } else if (sel && sel.startsWith('commit:')) {
+            params.set('ref', sel.slice(7));
+          } else if (sel && sel.startsWith('branch:')) {
+            params.set('ref', sel.slice(7));
+          }
+          setLiveStatus('Analyzing…', false);
+          try {
+            const t0 = performance.now();
+            const data = await apiGet('/api/analyze?' + params.toString());
+            const ms = Math.round(performance.now() - t0);
+            applyNewAnalysis(data.result, data.markdown);
+            setLiveStatus(data.result.totalFiles + ' files · ' + ms + 'ms', false);
+          } catch (err) {
+            setLiveStatus(err.message || 'Analysis failed', true);
+          }
+        }
+
+        async function loadRefsForRepo(repoPath) {
+          if (!repoPath) return;
+          setLiveStatus('Loading refs…', false);
+          try {
+            const info = await apiGet('/api/refs?repo=' + encodeURIComponent(repoPath));
+            currentPresets = info.presets || [];
+            currentCommits = info.recentCommits || [];
+
+            let opts = '<optgroup label="Quick Diffs">';
+            for (const p of currentPresets) {
+              opts += '<option value="' + esc(p.id) + '">' + esc(p.label) + '</option>';
+            }
+            opts += '</optgroup>';
+
+            if (currentCommits.length > 1) {
+              opts += '<optgroup label="Since Recent Commit">';
+              for (const c of currentCommits.slice(1, 10)) {
+                const sub = c.subject.length > 42 ? c.subject.slice(0, 41) + '…' : c.subject;
+                opts += '<option value="' + esc('commit:' + c.sha + '..HEAD') + '">' +
+                  esc(c.sha + '..HEAD · ' + sub) + '</option>';
+              }
+              opts += '</optgroup>';
+            }
+
+            refSelect.innerHTML = opts;
+
+            // Smart default: if on a non-default branch, pick branch diff; else try working if dirty, else head3/head1
+            const selectedOption = repoSelect.options[repoSelect.selectedIndex];
+            const isDirty = selectedOption && selectedOption.getAttribute('data-dirty') === '1';
+            const branchPreset = currentPresets.find((p) => p.id.startsWith('branch:'));
+            const head3Preset = currentPresets.find((p) => p.id === 'head3');
+            const head1Preset = currentPresets.find((p) => p.id === 'head1');
+
+            if (branchPreset) refSelect.value = branchPreset.id;
+            else if (isDirty) refSelect.value = 'working';
+            else if (head3Preset) refSelect.value = head3Preset.id;
+            else if (head1Preset) refSelect.value = head1Preset.id;
+
+            await runCurrentAnalysis();
+          } catch (err) {
+            setLiveStatus(err.message || 'Failed to read repo refs', true);
+          }
+        }
+
+        async function scanRepos(rootDir, preferPath) {
+          setLiveStatus('Scanning repos…', false);
+          try {
+            const data = await apiGet('/api/repos?root=' + encodeURIComponent(rootDir));
+            const repos = data.repos || [];
+            if (repos.length === 0) {
+              repoSelect.innerHTML = '<option value="">No Git repos found in folder</option>';
+              setLiveStatus('No .git repos found in ' + data.root, true);
+              return;
+            }
+            repoSelect.innerHTML = repos.map((r) => {
+              const dirtyTag = r.dirtyCount > 0 ? ' · ' + r.dirtyCount + ' modified' : '';
+              return '<option value="' + esc(r.path) + '" data-dirty="' + (r.dirtyCount > 0 ? '1' : '0') + '">' +
+                esc(r.name + ' (' + r.branch + dirtyTag + ')') + '</option>';
+            }).join('');
+
+            const target = preferPath || LIVE.initialRepo;
+            if (target) {
+              const match = repos.find((r) => r.path.toLowerCase() === target.toLowerCase());
+              if (match) repoSelect.value = match.path;
+            }
+            await loadRefsForRepo(repoSelect.value);
+          } catch (err) {
+            setLiveStatus(err.message || 'Failed to scan folder', true);
+          }
+        }
+
+        repoSelect.addEventListener('change', () => loadRefsForRepo(repoSelect.value));
+        refSelect.addEventListener('change', () => runCurrentAnalysis());
+        refreshBtn.addEventListener('click', () => runCurrentAnalysis());
+
+        scanBtn.addEventListener('click', () => {
+          const val = scanInput.value.trim();
+          if (val) scanRepos(val, val);
+        });
+        scanInput.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            const val = scanInput.value.trim();
+            if (val) scanRepos(val, val);
+          }
+        });
+
+        copyMdBtn.addEventListener('click', async () => {
+          if (!latestMarkdown) return;
+          try {
+            await navigator.clipboard.writeText(latestMarkdown);
+            copyMdBtn.textContent = '✓ Copied';
+            setTimeout(() => { copyMdBtn.textContent = 'Copy PR MD'; }, 1600);
+          } catch {
+            setLiveStatus('Clipboard unavailable', true);
+          }
+        });
+
+        document.addEventListener('keydown', (ev) => {
+          if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
+          if (ev.key === 'r') runCurrentAnalysis();
+        });
+
+        await scanRepos(LIVE.defaultScanRoot || '', LIVE.initialRepo);
+      }
+
+      if (LIVE) {
+        renderAll();
+        initLiveStudio();
+      } else {
+        renderAll();
+      }
     })();
   </script>
 </body>

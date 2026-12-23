@@ -38,6 +38,8 @@ export {
   normalizePosixPath
 } from './layers.js';
 export { collectRiskSignals, detectBreakingExports } from './risks.js';
+export { discoverGitRepos, getRepoRefs, startUiServer } from './server.js';
+export type { DiscoveredRepo, RepoRefsInfo, RunningUiServer, UiServerOptions } from './server.js';
 export {
   BUILTIN_RESOLVERS,
   csharpResolver,

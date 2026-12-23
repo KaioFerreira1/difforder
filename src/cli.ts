@@ -5,6 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { analyzeDiff } from './analyzer.js';
 import { loadDifforderConfig } from './config.js';
 import {
+  clearDaemonState,
+  getRunningDaemon,
+  startDaemon,
+  stopDaemon,
+  writeDaemonState
+} from './daemon.js';
+import {
   formatHtml,
   formatJson,
   formatMarkdown,
@@ -12,13 +19,17 @@ import {
   formatTerminal
 } from './formatters/index.js';
 import { createRepoFileReader, getRepoRoot, runGitDiffWithOrder } from './git.js';
+import { startUiServer } from './server.js';
 import { runInteractiveReview } from './tui.js';
 import type { AnalysisOptions } from './types.js';
 
 type OutputFormat = 'terminal' | 'markdown' | 'json' | 'orderfile' | 'html';
 
 export interface ParsedCliArgs {
-  command: 'guide' | 'diff' | 'review';
+  command: 'guide' | 'diff' | 'review' | 'ui' | 'daemon';
+  daemonAction?: 'start' | 'stop' | 'status' | 'open';
+  daemon: boolean;
+  daemonWorker: boolean;
   ref?: string;
   staged: boolean;
   includeUntracked: boolean;
@@ -29,6 +40,8 @@ export interface ParsedCliArgs {
   color?: boolean;
   blastDepth?: number;
   cwd?: string;
+  port?: number;
+  openBrowser: boolean;
   failOnCycles: boolean;
   failOnBreaking: boolean;
   showHelp: boolean;
@@ -55,17 +68,22 @@ Dependency-ordered git diff, blast radius, breaking-export alerts, and guided PR
 
 USAGE
   difforder [ref] [options]
+  difforder ui [options]
+  difforder daemon <start|stop|status|open> [options]
   difforder diff [ref] [options] [-- <git-diff-args>]
   difforder review [ref] [options]
 
 COMMANDS
   (default)        Print the dependency-ordered guided review plan
+  ui               Start a local web UI (127.0.0.1) to pick any repo and diff range in your browser
+  daemon           Manage difforder UI as a lightweight background process (start | stop | status | open)
   diff             Run \`git diff -O <orderfile>\` in topological order (works with delta/difftastic)
   review           Interactive terminal walkthrough (j/k navigate, Enter view diff, x mark reviewed)
 
 OPTIONS
   -s, --staged               Analyze staged changes (\`git diff --cached\`)
   -u, --untracked            Include untracked working-tree files
+  -d, --daemon               Run \`difforder ui\` detached in the background
   -f, --format <fmt>         Output format: terminal | markdown | json | orderfile | html
       --orderfile            Shorthand for \`--format orderfile\`
       --html [file]          Write interactive HTML tour (default: difforder-report.html)
@@ -74,30 +92,34 @@ OPTIONS
       --no-mermaid           Omit Mermaid diagram from markdown output
       --no-color             Disable ANSI terminal colors
       --blast-depth <n>      Max hops for untouched blast-radius scan (0-5, default: 2)
-      --cwd <dir>            Target git repository directory
+      --cwd <dir>            Target git repository or scan directory
+      --port <n>             Port for \`difforder ui\` (default: 4173, binds 127.0.0.1 only)
+      --no-open              Do not auto-open browser when running \`difforder ui\`
       --fail-on-cycles       Exit with code 2 if circular dependencies exist in the diff
       --fail-on-breaking     Exit with code 3 if removed exports are still used by untouched files
   -v, --version              Print version
-  -h, --help                 Show this help message
+  -h, --help                 Show help
 
 EXAMPLES
+  difforder ui
   difforder main...HEAD
   difforder review main...HEAD
   difforder diff main...HEAD
   difforder --staged
   difforder main...HEAD --html review.html
-  difforder main...HEAD --format markdown --pr-url https://github.com/org/repo/pull/42
-  difforder main...HEAD --fail-on-breaking --fail-on-cycles
 `.trimStart();
 }
 
 export function parseCliArgs(argv: string[]): ParsedCliArgs {
   const args: ParsedCliArgs = {
     command: 'guide',
+    daemon: false,
+    daemonWorker: false,
     staged: false,
     includeUntracked: false,
     format: 'terminal',
     includeMermaid: true,
+    openBrowser: true,
     failOnCycles: false,
     failOnBreaking: false,
     showHelp: false,
@@ -118,6 +140,21 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   } else if (ownArgs[0] === 'review') {
     args.command = 'review';
     i = 1;
+  } else if (ownArgs[0] === 'ui' || ownArgs[0] === 'serve') {
+    args.command = 'ui';
+    i = 1;
+  } else if (ownArgs[0] === 'daemon') {
+    args.command = 'daemon';
+    const sub = ownArgs[1];
+    if (sub === 'start' || sub === 'stop' || sub === 'status' || sub === 'open') {
+      args.daemonAction = sub;
+      i = 2;
+    } else if (!sub || sub.startsWith('-')) {
+      args.daemonAction = 'status';
+      i = 1;
+    } else {
+      throw new Error(`Unknown daemon action "${sub}". Use: start, stop, status, or open.`);
+    }
   }
 
   while (i < ownArgs.length) {
@@ -157,6 +194,24 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
       case '--fail-on-breaking':
         args.failOnBreaking = true;
         break;
+      case '--no-open':
+        args.openBrowser = false;
+        break;
+      case '-d':
+      case '--daemon':
+        args.daemon = true;
+        break;
+      case '--daemon-worker':
+        args.daemonWorker = true;
+        break;
+      case '--port': {
+        const val = Number.parseInt(ownArgs[++i] ?? '', 10);
+        if (!Number.isFinite(val) || val < 0 || val > 65535) {
+          throw new Error('Invalid --port value. Use an integer between 0 and 65535.');
+        }
+        args.port = val;
+        break;
+      }
       case '--html': {
         args.format = 'html';
         const maybeFile = ownArgs[i + 1];
@@ -246,6 +301,102 @@ export function runCli(argv: string[]): number {
 
   if (parsed.showVersion) {
     process.stdout.write(`${getPackageVersion()}\n`);
+    return 0;
+  }
+
+  if (parsed.command === 'daemon') {
+    const action = parsed.daemonAction ?? 'status';
+    if (action === 'start' || action === 'open') {
+      void startDaemon({
+        port: parsed.port,
+        cwd: parsed.cwd,
+        open: parsed.openBrowser
+      })
+        .then(({ state, alreadyRunning }) => {
+          process.stdout.write(
+            alreadyRunning
+              ? `difforder daemon already running at ${state.url} (PID ${state.pid})\n`
+              : `difforder daemon started in background at ${state.url} (PID ${state.pid})\n`
+          );
+        })
+        .catch((err) => {
+          process.stderr.write(`difforder: ${(err as Error).message}\n`);
+          process.exitCode = 1;
+        });
+    } else if (action === 'stop') {
+      void stopDaemon().then(({ stopped, state }) => {
+        process.stdout.write(
+          stopped && state
+            ? `difforder daemon stopped (PID ${state.pid})\n`
+            : `difforder daemon is not running.\n`
+        );
+      });
+    } else {
+      void getRunningDaemon().then((state) => {
+        if (state) {
+          process.stdout.write(
+            `difforder daemon is running at ${state.url} (PID ${state.pid}, started ${state.startedAt})\n`
+          );
+        } else {
+          process.stdout.write(
+            `difforder daemon is not running. Start it with: difforder daemon start\n`
+          );
+        }
+      });
+    }
+    return 0;
+  }
+
+  if (parsed.command === 'ui') {
+    if (parsed.daemon && !parsed.daemonWorker) {
+      void startDaemon({
+        port: parsed.port,
+        cwd: parsed.cwd,
+        open: parsed.openBrowser
+      })
+        .then(({ state, alreadyRunning }) => {
+          process.stdout.write(
+            alreadyRunning
+              ? `difforder daemon already running at ${state.url} (PID ${state.pid})\n`
+              : `difforder daemon started in background at ${state.url} (PID ${state.pid})\n`
+          );
+        })
+        .catch((err) => {
+          process.stderr.write(`difforder: ${(err as Error).message}\n`);
+          process.exitCode = 1;
+        });
+      return 0;
+    }
+
+    void startUiServer({
+      initialRepo: parsed.cwd,
+      scanRoot: parsed.cwd,
+      port: parsed.port,
+      open: parsed.openBrowser
+    })
+      .then((srv) => {
+        if (parsed.daemonWorker) {
+          writeDaemonState({
+            pid: process.pid,
+            port: srv.port,
+            url: srv.url,
+            startedAt: new Date().toISOString()
+          });
+        } else {
+          process.stdout.write(`\ndifforder UI running at ${srv.url} (localhost only)\n`);
+          process.stdout.write(`Press Ctrl+C to stop.\n`);
+        }
+        const shutdown = (): void => {
+          if (parsed.daemonWorker) clearDaemonState();
+          void srv.close().finally(() => process.exit(0));
+        };
+        process.once('SIGINT', shutdown);
+        process.once('SIGTERM', shutdown);
+      })
+      .catch((err) => {
+        process.stderr.write(`difforder: failed to start local UI — ${(err as Error).message}\n`);
+        process.exitCode = 1;
+      });
     return 0;
   }
 

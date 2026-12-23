@@ -1,4 +1,5 @@
 export { formatHtml } from './html.js';
+export type { HtmlFormatOptions } from './html.js';
 export { formatJson, formatOrderfile } from './json.js';
 export type { JsonFormatOptions } from './json.js';
 export {
