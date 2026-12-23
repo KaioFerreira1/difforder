@@ -329,39 +329,47 @@ export function findStronglyConnectedComponents(
 
   const sortedNodes = [...nodes].sort();
 
-  function strongConnect(v: string): void {
-    indices.set(v, indexCounter);
-    lowlink.set(v, indexCounter);
-    indexCounter++;
-    stack.push(v);
-    onStack.add(v);
-
-    const neighbors = [...(adjacency.get(v) ?? [])].sort();
-    for (const w of neighbors) {
-      if (!indices.has(w)) {
-        strongConnect(w);
-        lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
-      } else if (onStack.has(w)) {
-        lowlink.set(v, Math.min(lowlink.get(v)!, indices.get(w)!));
-      }
-    }
-
-    if (lowlink.get(v) === indices.get(v)) {
-      const scc: string[] = [];
-      let w: string;
-      do {
-        w = stack.pop()!;
-        onStack.delete(w);
-        scc.push(w);
-      } while (w !== v);
-      scc.sort();
-      components.push(scc);
-    }
+  // An explicit DFS stack keeps Tarjan safe for very long chains. A frame
+  // stays active until all descendants have propagated their low links.
+  const frames: Array<{ node: string; neighbors: string[]; next: number }> = [];
+  function enter(node: string): void {
+    indices.set(node, indexCounter);
+    lowlink.set(node, indexCounter++);
+    stack.push(node);
+    onStack.add(node);
+    frames.push({ node, neighbors: [...(adjacency.get(node) ?? [])].sort(), next: 0 });
   }
 
-  for (const node of sortedNodes) {
-    if (!indices.has(node)) {
-      strongConnect(node);
+  for (const root of sortedNodes) {
+    if (indices.has(root)) continue;
+    enter(root);
+    while (frames.length) {
+      const frame = frames[frames.length - 1]!;
+      const node = frame.node;
+      if (frame.next < frame.neighbors.length) {
+        const target = frame.neighbors[frame.next++]!;
+        if (!indices.has(target)) enter(target);
+        else if (onStack.has(target)) {
+          lowlink.set(node, Math.min(lowlink.get(node)!, indices.get(target)!));
+        }
+        continue;
+      }
+
+      frames.pop();
+      const parent = frames[frames.length - 1]?.node;
+      if (parent !== undefined) {
+        lowlink.set(parent, Math.min(lowlink.get(parent)!, lowlink.get(node)!));
+      }
+      if (lowlink.get(node) === indices.get(node)) {
+        const component: string[] = [];
+        let member: string;
+        do {
+          member = stack.pop()!;
+          onStack.delete(member);
+          component.push(member);
+        } while (member !== node);
+        components.push(component.sort());
+      }
     }
   }
 
@@ -595,7 +603,8 @@ export function computeTopologicalOrder(
   }
 
   // Append generated/lockfiles at the end
-  const maxDepth = Math.max(0, ...Array.from(depthByFile.values()));
+  let maxDepth = 0;
+  for (const depth of depthByFile.values()) maxDepth = Math.max(maxDepth, depth);
   for (const gp of generatedPaths) {
     orderedPaths.push(gp);
     depthByFile.set(gp, maxDepth + 1);

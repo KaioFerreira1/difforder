@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeChangedFiles } from '../src/analyzer.js';
+import { findStronglyConnectedComponents } from '../src/graph.js';
 import type { ChangedFileInput } from '../src/types.js';
 
 function makeChanged(path: string, additions = 20, deletions = 5): ChangedFileInput {
@@ -13,6 +14,15 @@ function makeChanged(path: string, additions = 20, deletions = 5): ChangedFileIn
 }
 
 describe('topological sort, cycles, and blast radius', () => {
+  it('processes a chain of 10,000 files ending in a cycle without consuming the call stack', () => {
+    const nodes = Array.from({ length: 10000 }, (_, i) => String(i).padStart(5, '0'));
+    const adjacency = new Map(nodes.map((node, i) => [node, [nodes[i + 1] ?? nodes[9998]!]]));
+    const groups = findStronglyConnectedComponents(nodes, adjacency);
+    expect(groups).toHaveLength(9999);
+    expect(groups[0]).toEqual(['09998', '09999']);
+    expect(groups.at(-1)).toEqual(['00000']);
+  });
+
   it('preserves all shortest causes downstream and honors depth zero', () => {
     const files: Record<string, string> = {
       'a.ts': 'export const a = 1;',

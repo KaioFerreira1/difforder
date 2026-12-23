@@ -17,6 +17,10 @@ Run `npx playwright-core install chromium --only-shell` once, then `npm run test
 to check the live server and static HTML in Chromium. You can also set
 `CHROMIUM_PATH` to an existing Chromium executable.
 
+Run `npm run bench` to measure two Git comparisons for each repository size
+from 200 to 10,000 files. Each run includes patches for 40 changed files and
+checks the dependency order. Compare timings on the same machine.
+
 ## Layout
 
 - `src/resolvers/` language import/export parsers and path resolvers
