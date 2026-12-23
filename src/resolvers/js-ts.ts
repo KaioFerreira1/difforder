@@ -43,9 +43,60 @@ const JS_TO_TS_EXT_MAP: Record<string, string[]> = {
   '.cjs': ['.cts', '.d.cts', '.cjs']
 };
 
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'case',
+  'throw',
+  'in',
+  'of',
+  'typeof',
+  'void',
+  'delete',
+  'new',
+  'yield',
+  'await',
+  'else',
+  'do',
+  'export',
+  'default'
+]);
+
+const REGEX_PRECEDING_PUNCT = new Set([
+  '(',
+  '[',
+  '{',
+  ',',
+  ';',
+  ':',
+  '?',
+  '=',
+  '!',
+  '&',
+  '|',
+  '^',
+  '~',
+  '+',
+  '-',
+  '*',
+  '%',
+  '<',
+  '>'
+]);
+
+function canStartRegex(prevToken: Token | undefined): boolean {
+  if (!prevToken) return true;
+  if (prevToken.type === 'punct') {
+    return REGEX_PRECEDING_PUNCT.has(prevToken.value);
+  }
+  if (prevToken.type === 'ident') {
+    return REGEX_PRECEDING_KEYWORDS.has(prevToken.value);
+  }
+  return false;
+}
+
 /**
- * Lightweight JS/TS lexer that strips comments and properly tokenizes strings
- * and template literals so imports inside comments/strings are never matched.
+ * Lightweight JS/TS lexer that strips comments and properly tokenizes strings,
+ * regex literals, and template literals so imports inside them are never matched.
  */
 function tokenizeJsTs(source: string): Token[] {
   const tokens: Token[] = [];
@@ -74,6 +125,34 @@ function tokenizeJsTs(source: string): Token[] {
       while (i < len && !(source[i] === '*' && source[i + 1] === '/')) i++;
       i += 2;
       continue;
+    }
+
+    // Regex literal (e.g. /"/g or /\/+$/) so quotes inside regexes never confuse string parsing
+    if (ch === '/' && canStartRegex(tokens[tokens.length - 1])) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < len && source[j] !== '\n') {
+        const rc = source[j]!;
+        if (rc === '\\') {
+          j += 2;
+          continue;
+        }
+        if (rc === '[') inClass = true;
+        else if (rc === ']') inClass = false;
+        else if (rc === '/' && !inClass) {
+          j++;
+          while (j < len && /[a-z]/i.test(source[j]!)) j++;
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (closed) {
+        tokens.push({ type: 'punct', value: '/re/' });
+        i = j;
+        continue;
+      }
     }
 
     // Single or double quoted string

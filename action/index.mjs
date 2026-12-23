@@ -550,6 +550,54 @@ var JS_TO_TS_EXT_MAP = {
   ".mjs": [".mts", ".d.mts", ".mjs"],
   ".cjs": [".cts", ".d.cts", ".cjs"]
 };
+var REGEX_PRECEDING_KEYWORDS = /* @__PURE__ */ new Set([
+  "return",
+  "case",
+  "throw",
+  "in",
+  "of",
+  "typeof",
+  "void",
+  "delete",
+  "new",
+  "yield",
+  "await",
+  "else",
+  "do",
+  "export",
+  "default"
+]);
+var REGEX_PRECEDING_PUNCT = /* @__PURE__ */ new Set([
+  "(",
+  "[",
+  "{",
+  ",",
+  ";",
+  ":",
+  "?",
+  "=",
+  "!",
+  "&",
+  "|",
+  "^",
+  "~",
+  "+",
+  "-",
+  "*",
+  "%",
+  "<",
+  ">"
+]);
+function canStartRegex(prevToken) {
+  if (!prevToken) return true;
+  if (prevToken.type === "punct") {
+    return REGEX_PRECEDING_PUNCT.has(prevToken.value);
+  }
+  if (prevToken.type === "ident") {
+    return REGEX_PRECEDING_KEYWORDS.has(prevToken.value);
+  }
+  return false;
+}
 function tokenizeJsTs(source) {
   const tokens = [];
   const len = source.length;
@@ -570,6 +618,32 @@ function tokenizeJsTs(source) {
       while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i++;
       i += 2;
       continue;
+    }
+    if (ch === "/" && canStartRegex(tokens[tokens.length - 1])) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < len && source[j] !== "\n") {
+        const rc = source[j];
+        if (rc === "\\") {
+          j += 2;
+          continue;
+        }
+        if (rc === "[") inClass = true;
+        else if (rc === "]") inClass = false;
+        else if (rc === "/" && !inClass) {
+          j++;
+          while (j < len && /[a-z]/i.test(source[j])) j++;
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (closed) {
+        tokens.push({ type: "punct", value: "/re/" });
+        i = j;
+        continue;
+      }
     }
     if (ch === "'" || ch === '"') {
       const quote = ch;
