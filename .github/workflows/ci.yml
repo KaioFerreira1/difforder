@@ -1,5 +1,4 @@
 name: CI
-          node scripts/test-settings.mjs
 
 on:
   push:
@@ -49,6 +48,7 @@ jobs:
           npx playwright-core install --with-deps chromium --only-shell
           node scripts/test-ui.mjs
           node scripts/test-projects.mjs
+          node scripts/test-settings.mjs
 
       - name: Verify CLI binary smoke test
         run: node dist/bin.js --version && node dist/bin.js --help > /dev/null
