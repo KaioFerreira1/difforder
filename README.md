@@ -167,7 +167,15 @@ difforder chooses a comparison for that branch and leaves Git untouched.
 
 ## Browser review
 
-Pick a repository and revision range. Click a file in the queue or graph.
+Open the [comparison menu](docs/ranges.png) beside the project name.
+Search by branch, range, short commit hash or subject. Picking a commit
+compares it with `HEAD`. For another comparison, choose **Custom range…**
+and enter a Git range or pick a local branch. Use the arrow keys to move,
+Enter to select and Esc to close the menu.
+
+The [sort menu](docs/sort.png) in the review queue switches between
+dependency order and alphabetical file paths. It also works offline.
+Click a file in the queue or graph to open its patch.
 **Dependencies** lists the files it imports and the files that import it.
 **Impact** adds direct consumers outside the diff to the graph. **Risks**
 explains the warnings for the selected file.

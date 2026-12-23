@@ -10,6 +10,9 @@
 - A shared browser interface for live and offline reviews. It includes a
   dependency map, file filters, focus mode, keyboard shortcuts, light and
   dark themes, and a checklist that tracks changes to each patch.
+- Searchable comparison menu with branch suggestions, commit subjects and
+  short hashes. Both live and offline reviews support keyboard navigation
+  in the file sort menu.
 - Browser tests for the live server and standalone reports.
 - Per-user Windows and macOS installation with optional startup at login.
 - `difforder help`, `doctor`, `restart`, `startup`, `update` and `uninstall`.
@@ -28,6 +31,8 @@
 
 - Git reads committed and staged sources in batches. The local server reuses
   a bounded cache of Git objects and runs analysis in a worker.
+- Grouped keyboard shortcuts and clearer file paths in dependency, impact
+  and breaking export lists.
 - Ready groups use a priority queue during topological sorting.
 - Installers stop when the destination contains an unrelated project.
   Repeated demo runs preserve the existing demo directory.
