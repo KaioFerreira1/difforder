@@ -206,7 +206,8 @@ export function applyPercentage(cents: number, pct: number): number {
   return roundCents((cents * clamped) / 100);
 }
 
-export function formatMoney(cents: number, currency: Currency): string {
+// Renamed from formatMoney -> formatCurrency (intentionally triggers a real breaking-export alert on untouched InvoicePdfPage.tsx!)
+export function formatCurrency(cents: number, currency: Currency): string {
   return \`\${currency} \${(cents / 100).toFixed(2)}\`;
 }
 `
@@ -296,15 +297,15 @@ export async function handleCheckoutRequest(coupon?: Coupon) {
 write(
   'src/components/CheckoutPanel.tsx',
   `import type { Coupon } from '@/types/billing';
-import { formatMoney } from '@/core/money';
+import { formatCurrency } from '@/core/money';
 import { createCheckout } from '@/services/checkout.service';
 
 export async function CheckoutPanel(coupon?: Coupon) {
   const res = await createCheckout([{ sku: 'PRO-YEAR', unitCents: 12000, qty: 1 }], 'USD', coupon);
   return {
-    subtotal: formatMoney(res.summary.subtotalCents, res.summary.currency),
-    discount: formatMoney(res.summary.discountCents, res.summary.currency),
-    total: formatMoney(res.summary.totalCents, res.summary.currency)
+    subtotal: formatCurrency(res.summary.subtotalCents, res.summary.currency),
+    discount: formatCurrency(res.summary.discountCents, res.summary.currency),
+    total: formatCurrency(res.summary.totalCents, res.summary.currency)
   };
 }
 `

@@ -35,11 +35,14 @@ Alphabetical order (GitHub default):          Topological order (difforder):
 
 - **Strict Bottom-Up Topological Order:** If file `A` imports file `B`, `B` is guaranteed to appear before `A`, with architectural layer tie-breaking (`config → types → core → service → ui → test → docs → generated`).
 - **Circular Dependency Detection (Tarjan SCC):** Real codebases have import cycles. `difforder` detects them, groups cyclic files atomically, and optionally enforces `--fail-on-cycles` in CI.
+- **Breaking Export Removal Detection (Zero LLM):** Compares exported symbols at `base` vs. `head` and warns you when a changed file removes or renames an export that *untouched* files still reference — with optional `--fail-on-breaking` CI gating.
 - **Untouched Blast Radius:** Scans the repository-wide reverse import graph to warn you which *untouched* files depend (1-hop or 2-hop) on the code you changed.
+- **Interactive Terminal Walkthrough (`difforder review`):** Zero-dependency terminal UI (`j`/`k` navigate in topological order, `Enter` opens each file's `git diff`, `x` checks off reviewed).
 - **Native `git diff -O` Integration:** `npx difforder diff main...HEAD` opens your actual `git diff` in topological order — preserving `delta`, `difftastic`, or `diff-so-fancy`.
-- **Interactive HTML Review Walkthrough (`--html`):** Self-contained single-file HTML report with an interactive SVG dependency graph, keyboard navigation (`j`/`k`/`x`), and a **1-click Topological vs. Alphabetical toggle** that highlights backwards edges in red.
-- **GitHub Action (`action.yml`):** Posts a sticky PR comment with a Mermaid dependency graph, blast-radius table, and **clickable checklist links** (`#diff-<sha256>`) that jump straight to each file in GitHub's *Files changed* tab.
-- **Multi-Language Support:** TypeScript / JavaScript (including ESM `.js → .ts`, `tsconfig.json` `paths`/`baseUrl`, and monorepo workspaces), Python, Go (`go.mod`), Rust (`mod` / `crate::` / `super::`), and C# (`namespace` / `using`).
+- **Interactive HTML Review Walkthrough (`--html`):** Self-contained single-file HTML report with a **Sugiyama layered SVG DAG + Blast Radius column**, **Unified / Split Diff toggle**, live search/risk filters, keyboard navigation (`j`/`k`/`x`/`/`), and a **1-click Topological vs. Alphabetical toggle** that highlights backwards edges in red.
+- **GitHub Action (`action.yml`):** Posts a sticky PR comment with a Mermaid dependency graph, breaking-export warnings, blast-radius table, and **clickable checklist links** (`#diff-<sha256>`) that jump straight to each file in GitHub's *Files changed* tab.
+- **11 Languages & Frameworks:** TypeScript / JavaScript (ESM `.js → .ts`, `tsconfig.json` `paths`/`baseUrl`, monorepo workspaces), **Vue**, **Svelte**, Python, Go (`go.mod`), Rust (`mod` / `crate::` / `super::`), C#, **Java**, **Kotlin**, **Ruby**, and **PHP** (`composer.json` PSR-4).
+- **Team Configuration (`.difforder.json`):** Configure `ignore` globs, `prioritize` pinned files, `blastDepth`, `failOnCycles`, and `failOnBreaking`.
 
 ---
 
@@ -51,8 +54,14 @@ Run directly with `npx` (zero runtime dependencies, installs in under a second):
 # Guided review order for your current branch vs main
 npx difforder main...HEAD
 
+# Interactive terminal walkthrough (j/k navigate, Enter views file diff, x marks reviewed)
+npx difforder review main...HEAD
+
 # Open `git diff` directly in topological order (works with delta / difftastic)
 npx difforder diff main...HEAD
+
+# Fail CI if a removed export breaks an untouched file or introduces a cycle
+npx difforder main...HEAD --fail-on-breaking --fail-on-cycles
 
 # Review staged changes before committing
 npx difforder --staged
@@ -99,13 +108,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: KaioFerreira1/difforder@v0.1.0
+      - uses: KaioFerreira1/difforder@v0.2.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           comment-mode: sticky # sticky | new | summary-only
           include-mermaid: true
           blast-depth: 2
           fail-on-cycles: false
+          fail-on-breaking: false
 ```
 
 ### Action Outputs
@@ -116,7 +126,25 @@ jobs:
 | `inversions_fixed` | Alphabetical dependency inversions eliminated |
 | `cycles` | Number of circular dependency groups found |
 | `blast_radius` | Count of untouched repository files depending on changed files |
+| `breaking_exports` | Count of changed files removing exports still referenced by untouched files |
+| `risk_signals` | Total deterministic review risk signals emitted |
 | `estimated_minutes` | Estimated review time in minutes |
+
+---
+
+## Configuration (`.difforder.json`)
+
+Optionally place a `.difforder.json` in your repository root (or a `"difforder"` key in `package.json`):
+
+```json
+{
+  "ignore": ["**/*.snap", "src/generated/**"],
+  "prioritize": ["docs/RFC.md", "prisma/schema.prisma"],
+  "blastDepth": 2,
+  "failOnCycles": false,
+  "failOnBreaking": true
+}
+```
 
 ---
 

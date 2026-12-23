@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-23
+
+### Added
+- Six additional language/framework resolvers: **Vue** (`.vue`), **Svelte** (`.svelte`), **Java**, **Kotlin**, **Ruby**, and **PHP** (with `composer.json` PSR-4 mapping).
+- **Breaking Export Removal Detection:** Compares base vs. head exported symbols and flags removed exports still referenced by untouched repository files (`--fail-on-breaking`, exit code `3`, plus Action `fail-on-breaking` input and `breaking_exports` output).
+- Deterministic **Review Risk Signals** (workflow changes, DB migrations, package manifests, circular dependencies, high blast radius, untested core/service changes).
+- Repository configuration via `.difforder.json` or `package.json#difforder` (`ignore`, `prioritize`, `blastDepth`, `failOnCycles`, `failOnBreaking`).
+- Interactive terminal walkthrough mode (`difforder review`) with keyboard navigation (`j`/`k`, `Enter`, `x`, `b`, `q`).
+- Upgraded HTML walkthrough (`--html`) featuring a Sugiyama layered topological SVG DAG with a dedicated right-hand Blast Radius column, Unified vs. Side-by-Side Split Diff toggle, live file search, and risk filter pills.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added
