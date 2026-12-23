@@ -1,5 +1,19 @@
 export { analyzeChangedFiles, analyzeDiff } from './analyzer.js';
 export {
+  STICKY_COMMENT_MARKER,
+  formatHtml,
+  formatJson,
+  formatMarkdown,
+  formatOrderfile,
+  formatTerminal,
+  getGitHubDiffAnchor
+} from './formatters/index.js';
+export type {
+  JsonFormatOptions,
+  MarkdownFormatOptions,
+  TerminalFormatOptions
+} from './formatters/index.js';
+export {
   getChangedFilesFromGit,
   getRepoRoot,
   getTrackedFiles,
