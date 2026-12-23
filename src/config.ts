@@ -7,10 +7,14 @@ function escapeRegexChar(ch: string): string {
 
 /**
  * Zero-dependency POSIX glob matcher supporting `**`, `*`, and `?`.
+ * Collapses repeated wildcards to prevent catastrophic regex backtracking (ReDoS).
  */
 export function matchGlob(filePath: string, pattern: string): boolean {
+  if (pattern.length > 256) return false;
   const normFile = normalizePosixPath(filePath);
-  const normPat = normalizePosixPath(pattern);
+  const normPat = normalizePosixPath(pattern)
+    .replace(/\*{3,}/g, '**')
+    .replace(/(\*\*\/)+/g, '**/');
   let regexStr = '^';
   let i = 0;
 

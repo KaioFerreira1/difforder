@@ -158,8 +158,9 @@ function escapeRegexChar(ch) {
   return /[.+^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
 }
 function matchGlob(filePath, pattern) {
+  if (pattern.length > 256) return false;
   const normFile = normalizePosixPath(filePath);
-  const normPat = normalizePosixPath(pattern);
+  const normPat = normalizePosixPath(pattern).replace(/\*{3,}/g, "**").replace(/(\*\*\/)+/g, "**/");
   let regexStr = "^";
   let i = 0;
   while (i < normPat.length) {
@@ -280,12 +281,26 @@ function getUntrackedFiles(repoRoot) {
   const out = runGit(repoRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);
   return out.split("\0").filter((entry) => entry.length > 0).map(normalizePosixPath);
 }
+function validateGitRef(ref) {
+  const trimmed = ref.trim();
+  if (!trimmed) {
+    throw new Error("Git ref must not be empty.");
+  }
+  if (trimmed.startsWith("-")) {
+    throw new Error(`Unsafe git ref "${trimmed}": refs cannot start with "-".`);
+  }
+  if (/[\0\r\n]/.test(trimmed)) {
+    throw new Error("Unsafe git ref: control characters are not allowed.");
+  }
+  return trimmed;
+}
 function buildDiffBaseArgs(repoRoot, options) {
   if (options.staged) {
     return { args: ["--cached"], refSpec: "staged" };
   }
   if (options.ref) {
-    return { args: [options.ref], refSpec: options.ref };
+    const safeRef = validateGitRef(options.ref);
+    return { args: [safeRef], refSpec: safeRef };
   }
   if (hasCommits(repoRoot)) {
     return { args: ["HEAD"], refSpec: "working-tree vs HEAD" };
@@ -445,11 +460,11 @@ function extractBaseGitRef(repoRoot, options = {}) {
   if (options.staged || !options.ref) {
     return hasCommits(repoRoot) ? "HEAD" : null;
   }
-  const ref = options.ref;
+  const ref = validateGitRef(options.ref);
   if (ref.includes("...")) {
     const [leftRaw, rightRaw] = ref.split("...");
-    const left = leftRaw?.trim() || "HEAD";
-    const right = rightRaw?.trim() || "HEAD";
+    const left = validateGitRef(leftRaw?.trim() || "HEAD");
+    const right = validateGitRef(rightRaw?.trim() || "HEAD");
     try {
       return runGit(repoRoot, ["merge-base", left, right]).trim();
     } catch {
@@ -457,8 +472,8 @@ function extractBaseGitRef(repoRoot, options = {}) {
     }
   }
   if (ref.includes("..")) {
-    const left = ref.split("..")[0]?.trim();
-    return left || "HEAD";
+    const left = validateGitRef(ref.split("..")[0]?.trim() || "HEAD");
+    return left;
   }
   return ref;
 }
@@ -504,8 +519,10 @@ function createRepoFileReader(repoRoot, options = {}) {
       }
     }
     if (content === null) {
-      const absPath = path.join(repoRoot, normalized);
-      if (existsSync(absPath)) {
+      const resolvedRoot = path.resolve(repoRoot);
+      const absPath = path.resolve(resolvedRoot, normalized);
+      const insideRepo = absPath === resolvedRoot || absPath.startsWith(`${resolvedRoot}${path.sep}`);
+      if (insideRepo && existsSync(absPath)) {
         try {
           const buf = readFileSync(absPath);
           if (!buf.includes(0)) {
