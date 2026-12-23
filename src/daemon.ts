@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,42 +37,60 @@ export function readDaemonState(): DaemonState | null {
   }
 }
 
-export function writeDaemonState(state: DaemonState): void {
+// At login, the OS and a manual launch can both reach listen() before
+// either server has published its port. Publish a complete file exactly once.
+export function claimDaemonState(state: DaemonState): boolean {
   const file = getDaemonStatePath();
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const pending = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(pending, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  try {
+    linkSync(pending, file);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw err;
+  } finally {
+    rmSync(pending, { force: true });
+  }
 }
 
-export function clearDaemonState(): void {
-  const file = getDaemonStatePath();
-  if (existsSync(file)) {
-    rmSync(file, { force: true });
-  }
+export function clearDaemonState(pid: number): void {
+  if (readDaemonState()?.pid === pid) rmSync(getDaemonStatePath(), { force: true });
 }
 
 async function checkDaemonHealth(url: string): Promise<{ ok: boolean; pid?: number }> {
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1200);
-    const res = await fetch(`${url}/api/health`, { signal: controller.signal, redirect: 'error' });
-    clearTimeout(timer);
+    const res = await fetch(`${url}/api/health`, {
+      signal: AbortSignal.timeout(1500),
+      redirect: 'error'
+    });
     if (!res.ok) return { ok: false };
     const data = (await res.json()) as { ok?: boolean; app?: string; pid?: number };
     if (data.ok === true && data.app === 'difforder') {
       return { ok: true, pid: data.pid };
     }
     return { ok: false };
-  } catch {
+  } catch (err) {
+    // A slow repo scan can block the event loop. Keep the existing state
+    // instead of starting a second server when the probe times out.
+    if ((err as Error).name === 'TimeoutError') {
+      throw new Error('The difforder daemon is busy. Try again in a moment.');
+    }
     return { ok: false };
   }
 }
 
 export async function getRunningDaemon(): Promise<DaemonState | null> {
   const state = readDaemonState();
-  if (!state) return null;
+  if (!state) {
+    const file = getDaemonStatePath();
+    if (existsSync(file) && !readDaemonState()) rmSync(file, { force: true });
+    return null;
+  }
   const health = await checkDaemonHealth(state.url);
   if (!health.ok || health.pid !== state.pid) {
-    clearDaemonState();
+    clearDaemonState(state.pid);
     return null;
   }
   return state;
@@ -107,33 +126,37 @@ export async function startDaemon(options: {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const binScript = path.resolve(__dirname, 'bin.js');
 
+  const settingsFile = path.join(os.homedir(), '.difforder', 'desktop', 'installation.json');
+  const defaults = existsSync(settingsFile) && path.dirname(settingsFile) === path.dirname(__dirname)
+    ? JSON.parse(readFileSync(settingsFile, 'utf8'))
+    : {};
+  const port = options.port ?? defaults.port;
+  const cwd = options.cwd ?? defaults.scanRoot;
   const childArgs = [binScript, 'ui', '--no-open', '--daemon-worker'];
-  if (options.port !== undefined) {
-    childArgs.push('--port', String(options.port));
-  }
-  if (options.cwd) {
-    childArgs.push('--cwd', options.cwd);
-  }
+  if (port !== undefined) childArgs.push('--port', String(port));
+  if (cwd) childArgs.push('--cwd', cwd);
 
   const child = spawn(process.execPath, childArgs, {
     detached: true,
     windowsHide: true,
     stdio: 'ignore'
   });
+  let spawnError: Error | undefined;
+  child.on('error', (error) => { spawnError = error; });
   child.unref();
 
-  // Poll briefly until daemon writes its state and responds healthy (up to 4s)
-  const deadline = Date.now() + 4000;
+  const deadline = Date.now() + 8000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 150));
+    if (spawnError) throw spawnError;
     const state = readDaemonState();
-    if (state && state.pid === child.pid) {
+    if (state) {
       const health = await checkDaemonHealth(state.url);
       if (health.ok && health.pid === state.pid) {
         if (options.open !== false) {
           openUrl(state.url);
         }
-        return { state, alreadyRunning: false };
+        return { state, alreadyRunning: state.pid !== child.pid };
       }
     }
   }
@@ -143,10 +166,7 @@ export async function startDaemon(options: {
 
 export async function stopDaemon(): Promise<{ stopped: boolean; state?: DaemonState }> {
   const state = await getRunningDaemon();
-  if (!state) {
-    clearDaemonState();
-    return { stopped: false };
-  }
+  if (!state) return { stopped: false };
 
   try {
     process.kill(state.pid, 'SIGTERM');
@@ -154,6 +174,15 @@ export async function stopDaemon(): Promise<{ stopped: boolean; state?: DaemonSt
     return { stopped: false };
   }
 
-  clearDaemonState();
-  return { stopped: true, state };
+  // Wait for the listener to release its port before an update restarts it.
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 50));
+    const health = await checkDaemonHealth(state.url);
+    if (health.pid !== state.pid) {
+      clearDaemonState(state.pid);
+      return { stopped: true, state };
+    }
+  }
+  throw new Error('Timed out waiting for difforder to stop.');
 }

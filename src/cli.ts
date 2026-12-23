@@ -6,9 +6,9 @@ import { analyzeWithConfig } from './analyzer.js';
 import {
   clearDaemonState,
   getRunningDaemon,
+  claimDaemonState,
   startDaemon,
-  stopDaemon,
-  writeDaemonState
+  stopDaemon
 } from './daemon.js';
 import {
   formatHtml,
@@ -203,8 +203,9 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
         args.daemonWorker = true;
         break;
       case '--port': {
-        const val = Number.parseInt(ownArgs[++i] ?? '', 10);
-        if (!Number.isFinite(val) || val < 0 || val > 65535) {
+        const value = ownArgs[++i] ?? '';
+        const val = Number(value);
+        if (!/^\d+$/.test(value) || val > 65535) {
           throw new Error('Invalid --port value. Use an integer between 0 and 65535.');
         }
         args.port = val;
@@ -283,6 +284,68 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   return args;
 }
 
+async function runUiCommand(parsed: ParsedCliArgs): Promise<void> {
+  const action = parsed.command === 'daemon' ? parsed.daemonAction ?? 'status' : undefined;
+  if (action === 'stop') {
+    const { stopped, state } = await stopDaemon();
+    process.stdout.write(stopped && state
+      ? `difforder daemon stopped (PID ${state.pid})\n`
+      : 'difforder daemon is not running.\n');
+    return;
+  }
+  if (action === 'status') {
+    const state = await getRunningDaemon();
+    process.stdout.write(state
+      ? `difforder daemon is running at ${state.url} (PID ${state.pid}, started ${state.startedAt})\n`
+      : 'difforder daemon is not running. Start it with: difforder daemon start\n');
+    return;
+  }
+  if (action === 'start' || action === 'open' || (parsed.daemon && !parsed.daemonWorker)) {
+    const { state, alreadyRunning } = await startDaemon({
+      port: parsed.port,
+      cwd: parsed.cwd,
+      open: parsed.openBrowser
+    });
+    const status = alreadyRunning ? 'already running' : 'started in background';
+    process.stdout.write(`difforder daemon ${status} at ${state.url} (PID ${state.pid})\n`);
+    return;
+  }
+
+  // launchd starts the worker directly so it can supervise the server.
+  if (parsed.daemonWorker && await getRunningDaemon()) return;
+  const srv = await startUiServer({
+    initialRepo: parsed.cwd,
+    scanRoot: parsed.cwd,
+    port: parsed.port,
+    open: !parsed.daemonWorker && parsed.openBrowser
+  });
+  if (parsed.daemonWorker) {
+    try {
+      const claimed = claimDaemonState({
+        pid: process.pid,
+        port: srv.port,
+        url: srv.url,
+        startedAt: new Date().toISOString()
+      });
+      if (!claimed) return await srv.close();
+    } catch (error) {
+      await srv.close();
+      throw error;
+    }
+  } else {
+    process.stdout.write(`\ndifforder UI running at ${srv.url} (localhost only)\n`);
+    process.stdout.write('Press Ctrl+C to stop.\n');
+  }
+  const shutdown = (): void => {
+    void srv.close().finally(() => {
+      if (parsed.daemonWorker) clearDaemonState(process.pid);
+      process.exit(0);
+    });
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
+
 export function runCli(argv: string[]): number {
   let parsed: ParsedCliArgs;
   try {
@@ -302,99 +365,11 @@ export function runCli(argv: string[]): number {
     return 0;
   }
 
-  if (parsed.command === 'daemon') {
-    const action = parsed.daemonAction ?? 'status';
-    if (action === 'start' || action === 'open') {
-      void startDaemon({
-        port: parsed.port,
-        cwd: parsed.cwd,
-        open: parsed.openBrowser
-      })
-        .then(({ state, alreadyRunning }) => {
-          process.stdout.write(
-            alreadyRunning
-              ? `difforder daemon already running at ${state.url} (PID ${state.pid})\n`
-              : `difforder daemon started in background at ${state.url} (PID ${state.pid})\n`
-          );
-        })
-        .catch((err) => {
-          process.stderr.write(`difforder: ${(err as Error).message}\n`);
-          process.exitCode = 1;
-        });
-    } else if (action === 'stop') {
-      void stopDaemon().then(({ stopped, state }) => {
-        process.stdout.write(
-          stopped && state
-            ? `difforder daemon stopped (PID ${state.pid})\n`
-            : `difforder daemon is not running.\n`
-        );
-      });
-    } else {
-      void getRunningDaemon().then((state) => {
-        if (state) {
-          process.stdout.write(
-            `difforder daemon is running at ${state.url} (PID ${state.pid}, started ${state.startedAt})\n`
-          );
-        } else {
-          process.stdout.write(
-            `difforder daemon is not running. Start it with: difforder daemon start\n`
-          );
-        }
-      });
-    }
-    return 0;
-  }
-
-  if (parsed.command === 'ui') {
-    if (parsed.daemon && !parsed.daemonWorker) {
-      void startDaemon({
-        port: parsed.port,
-        cwd: parsed.cwd,
-        open: parsed.openBrowser
-      })
-        .then(({ state, alreadyRunning }) => {
-          process.stdout.write(
-            alreadyRunning
-              ? `difforder daemon already running at ${state.url} (PID ${state.pid})\n`
-              : `difforder daemon started in background at ${state.url} (PID ${state.pid})\n`
-          );
-        })
-        .catch((err) => {
-          process.stderr.write(`difforder: ${(err as Error).message}\n`);
-          process.exitCode = 1;
-        });
-      return 0;
-    }
-
-    void startUiServer({
-      initialRepo: parsed.cwd,
-      scanRoot: parsed.cwd,
-      port: parsed.port,
-      open: parsed.openBrowser
-    })
-      .then((srv) => {
-        if (parsed.daemonWorker) {
-          writeDaemonState({
-            pid: process.pid,
-            port: srv.port,
-            url: srv.url,
-            startedAt: new Date().toISOString()
-          });
-        } else {
-          process.stdout.write(`\ndifforder UI running at ${srv.url} (localhost only)\n`);
-          process.stdout.write(`Press Ctrl+C to stop.\n`);
-        }
-        const shutdown = (): void => {
-          if (parsed.daemonWorker) clearDaemonState();
-          void srv.close().finally(() => process.exit(0));
-        };
-        process.once('SIGINT', shutdown);
-        process.once('SIGTERM', shutdown);
-      })
-      .catch((err) => {
-        process.stderr.write(`difforder: failed to start local UI — ${(err as Error).message}\n`);
-        process.exitCode = 1;
-      });
+  if (parsed.command === 'daemon' || parsed.command === 'ui') {
+    void runUiCommand(parsed).catch((err) => {
+      process.stderr.write(`difforder: ${(err as Error).message}\n`);
+      process.exitCode = 1;
+    });
     return 0;
   }
 
