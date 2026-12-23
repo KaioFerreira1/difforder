@@ -48,6 +48,8 @@ foreach ($spec in $links) {
     $link.Arguments = $arguments
     $link.WorkingDirectory = $AppDirectory
     $link.Description = $spec.Description
+    $appIcon = Join-Path $AppDirectory 'native\difforder.exe'
+    if (Test-Path -LiteralPath $appIcon) { $link.IconLocation = "$appIcon,0" }
     $link.WindowStyle = 7
     $link.Save()
     if ($shell.CreateShortcut($path).Arguments -ne $arguments) { throw "Could not verify $path" }

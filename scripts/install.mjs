@@ -9,6 +9,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { loginManager, macCliPath } from './login.mjs';
+import {
+  commandMatches, discardEngine, enginePath, hasBundle, managedCommand,
+  portablePrefix, prepareBundle, writeCommand
+} from './portable.mjs';
 
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
@@ -72,6 +76,7 @@ function userPrefix() {
 const binDir = (prefix) => windows ? prefix : join(prefix, 'bin');
 
 function linkedApp(prefix) {
+  if (managedCommand(prefix)) return app;
   const pkg = join(prefix, windows ? '' : 'lib', 'node_modules', 'difforder');
   const info = stat(pkg);
   if (info?.isSymbolicLink()) {
@@ -89,7 +94,7 @@ function linkedApp(prefix) {
 function linkCommand(prefix, target) {
   const flags = ['--offline', '--ignore-scripts', '--no-fund', '--no-audit', '--silent'];
   if (target) npm(['link', ...flags], target, prefix);
-  else if (linkedApp(prefix) === app) npm(['uninstall', '--global', 'difforder', ...flags], root, prefix);
+  else if (linkedApp(prefix)) npm(['uninstall', '--global', 'difforder', ...flags], root, prefix);
   if (linkedApp(prefix) !== target) throw new Error('Could not verify the installed command.');
 }
 
@@ -115,14 +120,17 @@ function prepare(work, config) {
   } else {
     cpSync(join(source, 'dist'), join(next, 'dist'), { recursive: true });
   }
-  for (const file of ['LICENSE', 'install.ps1', 'install.sh', 'scripts/login.mjs',
-    'scripts/install.mjs', 'scripts/windows-shortcuts.ps1']) copyFileSync(join(source, file), join(next, file));
+  for (const file of ['LICENSE', 'install.ps1', 'install.sh', 'scripts/login.mjs', 'scripts/portable.mjs',
+    'scripts/install.mjs', 'scripts/windows-path.ps1', 'scripts/windows-uninstall.ps1', 'scripts/windows-shortcuts.ps1']) {
+    copyFileSync(join(source, file), join(next, file));
+  }
+  if (hasBundle(source)) prepareBundle(source, next, config);
   const { name, version, type, bin, license, main, exports } = pkg;
   writeFileSync(join(next, 'package.json'), JSON.stringify({ name, version, type, bin, license, main, exports, private: true }));
   if (!windows) chmodSync(cli(next), 0o755);
   config.version = version;
   writeSettings(next, config);
-  const result = execFileSync(process.execPath, [cli(next), '--version'], { ...output, cwd: next });
+  const result = execFileSync(enginePath(config), [cli(next), '--version'], { ...output, cwd: next });
   if (result.trim() !== version) throw new Error('The new CLI failed its version check.');
   return next;
 }
@@ -156,9 +164,11 @@ async function doctor(config) {
   const checks = [
     ['Node.js', () => process.version],
     ['Git', () => execFileSync('git', ['--version'], output).trim()],
-    ['npm', () => npm(['--version'], root, null, true).trim()],
+    config.engine ? ['Bundled runtime', () => execFileSync(enginePath(config), ['--version'], output).trim()]
+      : ['npm', () => npm(['--version'], root, null, true).trim()],
     ['CLI', () => {
-      if (linkedApp(config.prefix) !== app || !existsSync(join(binDir(config.prefix), windows ? 'difforder.cmd' : 'difforder'))) {
+      if (linkedApp(config.prefix) !== app || (config.engine && !commandMatches(config)) ||
+          !existsSync(join(binDir(config.prefix), windows ? 'difforder.cmd' : 'difforder'))) {
         throw new Error('Run the installer to restore the command.');
       }
       return cli(app);
@@ -220,20 +230,25 @@ async function setup(options) {
       return console.log(`Start at login: ${options.startup}. Your current session is unchanged.`);
     }
 
-    try {
-      npm(['--version'], root, null, true);
-    } catch {
-      throw new Error('npm is missing or unavailable. Install Node.js with npm and try again.');
+    if (!options.uninstall && (mac || windows) && !hasBundle(source) &&
+        existsSync(join(source, 'desktop', 'windows', 'Tray.cs'))) {
+      execFileSync(process.execPath, [join(source, 'scripts', 'build-native.mjs')], { ...output, stdio: 'inherit' });
     }
-    const prefix = previous?.prefix ?? userPrefix();
+    const bundled = hasBundle(source);
+    if (!options.uninstall && previous?.engine && !bundled) {
+      throw new Error('Use the desktop package for your operating system to update this installation.');
+    }
+    const prefix = previous?.prefix ?? (bundled ? portablePrefix() : userPrefix());
     const priorLink = linkedApp(prefix);
     if (options.uninstall) {
       login.unload();
       await (await runtime(app)).stopDaemon();
       login.apply(null);
-      if (priorLink === app) linkCommand(prefix, null);
+      if (previous.engine) writeCommand(previous, true);
+      else if (priorLink === app) linkCommand(prefix, null);
       if (mac && prefix === join(home, '.local')) macCliPath(home, '', true);
-      if (settings()) rmSync(app, { recursive: true });
+      if (settings()) rmSync(app, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+      discardEngine(previous);
       return console.log('difforder uninstalled. Your repositories and previous checkout are untouched.');
     }
 
@@ -261,13 +276,21 @@ async function setup(options) {
       console.log(`Installing difforder v${config.version} for this user...`);
       login.unload();
       if (running) await control.stopDaemon();
+      if (windows && previous?.engine && running) await delay(400);
       let installed = false;
+      let migrated = false;
       let state;
       try {
         if (previous) renameSync(app, backup);
         renameSync(next, app);
         installed = true;
-        if (priorLink !== app || !existsSync(join(binDir(prefix), windows ? 'difforder.cmd' : 'difforder'))) {
+        if (config.engine) {
+          if (priorLink && !previous?.engine) {
+            linkCommand(prefix, null);
+            migrated = true;
+          }
+          writeCommand(config);
+        } else if (priorLink !== app || !existsSync(join(binDir(prefix), windows ? 'difforder.cmd' : 'difforder'))) {
           linkCommand(prefix, app);
         }
         if (activate) state = await start(config, !options['no-open'] && !options.upgrade);
@@ -278,10 +301,14 @@ async function setup(options) {
           login.unload();
           await control.stopDaemon();
           if (!previous) login.apply(null);
-          if (priorLink !== app && linkedApp(prefix) === app) linkCommand(prefix, priorLink);
+          if (config.engine) {
+            if (previous?.engine) writeCommand(previous);
+            else if (managedCommand(prefix)) writeCommand(config, true);
+          } else if (priorLink !== app && linkedApp(prefix) === app) linkCommand(prefix, priorLink);
           renameSync(app, next);
         }
         if (existsSync(backup)) renameSync(backup, app);
+        if (migrated) linkCommand(prefix, priorLink);
         if (previous) {
           if (running) await start(previous, false);
           else login.apply(previous, false);
@@ -292,6 +319,7 @@ async function setup(options) {
         throw err;
       }
       complete = true;
+      discardEngine(previous, config);
       showStatus(config, state);
       if (!process.env.PATH?.split(delimiter).some((p) => resolve(p) === binDir(prefix))) {
         let profile;
@@ -307,9 +335,10 @@ async function setup(options) {
       }
       console.log('Use "difforder daemon open" for the browser or "difforder help" for all commands.');
     } finally {
+      if (!complete && !existsSync(backup)) discardEngine(config, previous);
       // A failed rollback must leave the previous version available for recovery.
       if (complete || !existsSync(backup)) {
-        rmSync(work, { recursive: true, force: true });
+        rmSync(work, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
       } else console.error(`Previous installation preserved at ${backup}`);
     }
   } finally {

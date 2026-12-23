@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameS
 import { homedir } from 'node:os';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { enginePath } from './portable.mjs';
 
 const label = 'com.github.kaioferreira1.difforder';
 const xml = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -37,12 +38,12 @@ export function launchAgent({ app, node, git, port, scanRoot }) {
 `;
 }
 
-function windowsLinks(app, mode) {
+function windowsLinks(app, mode, settings) {
   const script = fileURLToPath(new URL('windows-shortcuts.ps1', import.meta.url));
   const ps = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   execFileSync(ps, [
     '-NoProfile', '-NonInteractive', '-File', script, '-Mode', mode,
-    '-NodePath', process.execPath, '-AppDirectory', app
+    '-NodePath', enginePath(settings), '-AppDirectory', app
   ], { stdio: 'inherit', windowsHide: true });
 }
 
@@ -106,7 +107,7 @@ function macLogin(app) {
         return;
       }
       const git = execFileSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).trim();
-      const contents = launchAgent({ ...settings, app, node: process.execPath, git });
+      const contents = launchAgent({ ...settings, app, node: enginePath(settings), git });
       mkdirSync(folder, { recursive: true });
       const pending = `${file}.${process.pid}.tmp`;
       writeFileSync(pending, contents, { flag: 'wx', mode: 0o600 });
@@ -126,9 +127,9 @@ export function loginManager(app) {
   if (process.platform === 'win32') {
     return {
       check: () => windowsLinks(app, 'Check'),
-      verify: (settings) => windowsLinks(app, settings.startup ? 'VerifyOn' : 'VerifyOff'),
+      verify: (settings) => windowsLinks(app, settings.startup ? 'VerifyOn' : 'VerifyOff', settings),
       unload() {},
-      apply: (settings) => windowsLinks(app, settings ? settings.startup ? 'Enable' : 'Disable' : 'Remove')
+      apply: (settings) => windowsLinks(app, settings ? settings.startup ? 'Enable' : 'Disable' : 'Remove', settings)
     };
   }
   return { check() {}, unload() {}, apply() {}, verify() {} };

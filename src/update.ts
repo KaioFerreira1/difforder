@@ -7,7 +7,7 @@ import { join } from 'node:path';
 const repo = 'KaioFerreira1/difforder';
 const archive = 'difforder-desktop.tar.gz';
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const maxBytes = 16 * 1024 * 1024;
+const maxBytes = 128 * 1024 * 1024;
 
 interface Release {
   tag_name: string;
@@ -37,7 +37,7 @@ async function download(url: string, timeout: number): Promise<Response> {
   }
 }
 
-async function getArchive(release: Release): Promise<Buffer> {
+async function getArchive(release: Release, archive: string): Promise<Buffer> {
   const asset = release.assets?.find((file) => file.name === archive);
   if (!asset || !/^sha256:[a-f0-9]{64}$/.test(asset.digest) ||
       !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > maxBytes) {
@@ -95,14 +95,16 @@ export async function update(current: string, checkOnly: boolean, managed: boole
     return;
   }
   console.log('Downloading and checking the desktop package...');
-  const contents = await getArchive(release);
+  const native = `difforder-${process.platform}-${process.arch}.tar.gz`;
+  const file = release.assets?.some((asset) => asset.name === native) ? native : archive;
+  const contents = await getArchive(release, file);
   const work = mkdtempSync(join(tmpdir(), 'difforder-update-'));
   try {
     writeFileSync(join(work, archive), contents, { flag: 'wx', mode: 0o600 });
     const options = { cwd: work, windowsHide: true };
     const files = execFileSync('tar', ['-tzf', archive], { ...options, encoding: 'utf8' });
     for (const file of files.trimEnd().split(/\r?\n/)) {
-      if (!/^(?:dist\/[\w./-]*|scripts\/[\w.-]+|package\.json|install\.(?:ps1|sh)|LICENSE)$/.test(file) ||
+      if (!/^(?:dist\/[\w./-]*|scripts\/[\w.-]+|native\/difforder(?:\.exe)?|engine\/(?:node(?:\.exe)?|LICENSE-v[\d.]+)|package\.json|install\.(?:ps1|sh)|LICENSE)$/.test(file) ||
           file.includes('..')) throw new Error('Unexpected file in the desktop package.');
     }
     execFileSync('tar', ['-xzf', archive], options);

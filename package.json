@@ -56,6 +56,7 @@
     "test:ui": "npm run build && node scripts/test-ui.mjs && node scripts/test-projects.mjs",
     "test:install": "npm run build && node scripts/test-install.mjs",
     "package:desktop": "npm run build && node scripts/package-desktop.mjs",
+    "package:native": "npm run build && node scripts/build-native.mjs && node scripts/package-desktop.mjs --native",
     "test:watch": "vitest",
     "bench": "npm run build && node scripts/benchmark.mjs",
     "demo": "node scripts/create-demo-repo.mjs",
