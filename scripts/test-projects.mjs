@@ -88,11 +88,11 @@ try {
   await click('#repoSelect');
   await page.waitForFunction(() => document.querySelectorAll('.change-count').length === 3);
   if (process.argv.includes('--screenshots')) {
-    await page.screenshot({ path: 'docs/projects.png' });
+    await page.screenshot({ path: 'docs/projects.png', animations: 'disabled' });
     await click('#themeToggle');
     await click('#repoSelect');
     await page.waitForSelector('.clean-tree');
-    await page.screenshot({ path: 'docs/projects-light.png' });
+    await page.screenshot({ path: 'docs/projects-light.png', animations: 'disabled' });
   }
   for (const width of [1024, 821, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 710 });

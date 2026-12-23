@@ -34,7 +34,7 @@ export function shell(live: boolean): string {
         <label class="picker ref">${i('branch',15)}<span id="refLabel">Select range</span>${i('down',13)}
         <select id="refSelect" aria-label="Select diff range"></select></label>
         ${tool('refreshLiveBtn','refresh','Refresh analysis (R)')}
-        ${tool('openRepo','open','Add project')}` :
+        ${tool('openRepo','folderPlus','Add project')}` :
         `<span class="picker repo">${i('folder')}<span id="repoLabel"></span></span>
         <span class="picker ref">${i('branch',15)}<span id="refLabel"></span></span>`}
     </div>

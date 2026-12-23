@@ -1,5 +1,6 @@
 // Inline geometry keeps offline reports independent of icon fonts and CDNs.
 const paths = {
+  folderPlus: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M12 10v7M8.5 13.5h7',
   more: 'M5 12h.3M12 12h.3M19 12h.3',
   pin: 'M9 3h9l-2 7 4 4v1H5v-1l4-4zM12.5 15v6',
   terminal: 'M3 4h18v16H3zM6 9l3 3-3 3m6 0h5',
