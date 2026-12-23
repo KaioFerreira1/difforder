@@ -134,6 +134,7 @@ namespace Difforder
             var preferences = new ToolStripMenuItem("Settings");
             var startup = Item("Start at login", () => Run(settings.startup ? "startup off" : "startup on"));
             startup.Checked = settings.startup;
+            preferences.DropDownItems.Add(Item("Open settings…", () => Open("#settings")));
             preferences.DropDownItems.Add(startup);
             preferences.DropDownItems.Add(Item("Manage projects…", () => Open("#projects")));
             preferences.DropDownItems.Add(Item("Copy local URL", () => Clipboard.SetText(url)));

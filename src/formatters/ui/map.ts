@@ -1,6 +1,7 @@
 import type { AnalysisResult } from '../../types.js';
 
 export interface MapOptions {
+  prefs: import('../../preferences.js').Values;
   selected: string;
   alpha: boolean;
   impact: boolean;
@@ -13,44 +14,57 @@ export interface MapOptions {
 export function drawMap(container: HTMLElement, data: Pick<AnalysisResult, 'steps' | 'edges' | 'blastRadius'>, options: MapOptions): void {
   const { escape: esc, alpha, impact, selected, zoom } = options;
   const parent = container.parentElement!;
+  const prefs = options.prefs;
+  const vertical = prefs['graph.direction'] === 'vertical';
+  const spacing = prefs['graph.spacing'] === 'spacious' ? 1.35 : prefs['graph.spacing'] === 'compact' ? .8 : 1;
+  const filename = (file: string) => {
+    const base = file.split('/').pop()!;
+    return prefs['graph.extensions'] ? base : base.replace(/\.[^.]+$/, '') || base;
+  };
   const steps = data.steps.filter((step) => !step.generated);
   if (alpha) steps.sort((a, b) => a.path.localeCompare(b.path));
   const nodes = steps.map((s, i) => ({
     path: s.path, layer: String(s.layer), depth: alpha ? Math.floor(i / 2) : s.topologicalDepth,
-    label: s.path.split('/').pop()!, alert: s.risks.some((risk) => risk.severity === 'high')
+    label: (prefs['graph.status'] ? s.status + '  ' : '') + filename(s.path), alert: !!prefs['review.risks'] && s.risks.some((risk) => risk.severity === 'high')
   }));
   const edges = data.edges.map((edge) => ({ from: edge.to, to: edge.from, external: false }));
   const depths = new Map(nodes.map((node) => [node.path, node.depth]));
   const maxDepth = nodes.reduce((max, node) => Math.max(max, node.depth), 0);
   if (impact) {
     for (const entry of data.blastRadius.filter((b) => b.distance === 1)) {
-      nodes.push({ path: entry.path, layer: 'outside', depth: maxDepth + 1, label: entry.path.split('/').pop()!, alert: false });
+      nodes.push({ path: entry.path, layer: 'outside', depth: maxDepth + 1, label: filename(entry.path), alert: false });
       for (const path of entry.directDepsChanged) edges.push({ from: path, to: entry.path, external: true });
     }
   }
   const columns: (typeof nodes)[] = [];
   for (const node of nodes) (columns[node.depth] ??= []).push(node);
-  const n = columns.length;
+  const compact = columns.filter(Boolean);
+  const n = compact.length;
   const width = Math.max(200, parent.clientWidth);
   const height = Math.max(120, parent.clientHeight);
-  const widths = columns.map((col) => Math.min(208, col.reduce((w, node) =>
+  const widths = compact.map((col) => Math.min(208, col.reduce((w, node) =>
     Math.max(w, 43 + node.label.length * 7.5 + (node.alert ? 14 : 0)), 105)));
-  const natural = widths.reduce((sum, w) => sum + w, 0) + (n - 1) * 44 + 52;
+  const rows = compact.reduce((size, col) => Math.max(size, col.length), 0);
+  const stride = Math.max(105, ...widths) + 24 * spacing;
+  const minGap = 44 * spacing;
+  const natural = vertical ? rows * stride + 24 : widths.reduce((sum, w) => sum + w, 0) + (n - 1) * minGap + 52;
   const scale = Math.max(.75, Math.min(1, width / natural)) * zoom;
-  const gap = Math.max(44, Math.min(105, (width / scale - natural + (n - 1) * 44) / Math.max(1, n - 1)));
-  const fullWidth = natural + (gap - 44) * Math.max(0, n - 1);
+  const gap = Math.max(minGap, Math.min(105 * spacing, (width / scale - natural) / Math.max(1, n - 1) + minGap));
+  const fullWidth = vertical ? natural : natural + (gap - minGap) * Math.max(0, n - 1);
   const w = Math.max(width / scale, fullWidth);
-  const rows = columns.reduce((size, col) => Math.max(size, col.length), 0);
-  const stepY = Math.max(46, Math.min(110, (height / scale - 100) / Math.max(1, rows - 1)));
-  const h = Math.max(height / scale, 100 + (rows - 1) * stepY);
+  const levels = vertical ? n : rows;
+  const stepY = Math.max(40, (vertical ? 78 : 48) * spacing, Math.min(110, (height / scale - 100) / Math.max(1, levels - 1)));
+  const h = Math.max(height / scale, 100 + (levels - 1) * stepY);
   type Box = { x: number; y: number; w: number; index: number };
   const boxes = new Map<string, Box>();
   let x = (w - fullWidth) / 2 + 26;
   const buttons: string[] = [];
-  for (const [d, column] of columns.entries()) {
+  for (const [d, column] of compact.entries()) {
     const colWidth = widths[d]!;
     for (const [r, node] of column.entries()) {
-      const y = h / 2 + (r - (column.length - 1) / 2) * stepY;
+      const offset = r - (column.length - 1) / 2;
+      const y = h / 2 + (vertical ? d - (n - 1) / 2 : offset) * stepY;
+      if (vertical) x = w / 2 + offset * stride - colWidth / 2;
       const index = boxes.size;
       boxes.set(node.path, { x, y, w: colWidth, index });
       const key = node.layer === 'outside' ? 'data-affected' : 'data-jump';
@@ -81,7 +95,16 @@ export function drawMap(container: HTMLElement, data: Pick<AnalysisResult, 'step
     const end = b.x + (reverse || same ? b.w : 0);
     const mid = (start + end) / 2;
     let d = `M${start},${a.y}`;
-    if (same) {
+    if (vertical) {
+      const x1 = a.x + a.w / 2, x2 = b.x + b.w / 2;
+      const sign = a.y <= b.y ? 1 : -1;
+      const y1 = a.y + sign * 17, y2 = b.y - sign * 17;
+      const track = (y1 + y2) / 2;
+      const side = x1 < w / 2 ? 10 : w - 10;
+      d = a.y === b.y ? `M${x1},${y1} Q${(x1+x2)/2},${a.y+50} ${x2},${y1}`
+        : far ? `M${x1},${y1} C${x1},${y1+24*sign} ${side},${y1} ${side},${track} S${x2},${y2-24*sign} ${x2},${y2}`
+        : `M${x1},${y1} C${x1},${track} ${x2},${track} ${x2},${y2}`;
+    } else if (same) {
       d += ` C${start + 26},${a.y} ${end + 26},${b.y} ${end},${b.y}`;
     } else if (far) {
       const track = Math.max(0, (h - (rows - 1) * stepY - 140) / 2) + 10 + ((a.index + b.index) % 4) * 5;
@@ -114,12 +137,12 @@ export function drawMap(container: HTMLElement, data: Pick<AnalysisResult, 'step
         }
       }
     }
-    for (const [i, item] of items.entries()) item.classList.toggle('muted', chain.size > 0 && !chain.has(i));
+    for (const [i, item] of items.entries()) item.classList.toggle('muted', !!prefs['graph.dim'] && chain.size > 0 && !chain.has(i));
     for (const line of lines) {
       const a = Number(line.dataset.a), b = Number(line.dataset.b);
-      line.classList.toggle('traced', chain.has(a) && chain.has(b));
-      line.classList.toggle('direct', (a === index || b === index) && !line.classList.contains('indirect'));
-      line.classList.toggle('muted', chain.size > 0 && (!chain.has(a) || !chain.has(b)));
+      line.classList.toggle('traced', !!prefs['graph.highlight'] && chain.has(a) && chain.has(b));
+      line.classList.toggle('direct', !!prefs['graph.highlight'] && (a === index || b === index) && !line.classList.contains('indirect'));
+      line.classList.toggle('muted', !!prefs['graph.dim'] && chain.size > 0 && (!chain.has(a) || !chain.has(b)));
     }
   }
   for (const [i, item] of items.entries()) {
@@ -127,6 +150,27 @@ export function drawMap(container: HTMLElement, data: Pick<AnalysisResult, 'step
     item.onmouseleave = item.onblur = () => focus(active?.index);
   }
   focus(active?.index);
+  parent.parentElement!.querySelector('.mini-map')?.remove();
+  parent.onscroll = null;
+  if (prefs['graph.minimap'] && (w * scale > width + 1 || h * scale > height + 1)) {
+    const map = document.createElement('button');
+    map.className = 'mini-map';
+    map.setAttribute('aria-label', 'Center graph viewport');
+    map.innerHTML = Array.from(boxes.values()).map((b) => `<b class="${b === active ? 'current' : ''}"
+      style="left:${100*b.x/w}%;top:${100*b.y/h}%;width:${100*b.w/w}%"></b>`).join('') + '<span></span>';
+    parent.after(map);
+    const viewport = map.querySelector('span')!;
+    const sync = () => {
+      viewport.style.cssText = `width:${100*width/(w*scale)}%;height:${100*height/(h*scale)}%;left:${100*parent.scrollLeft/(w*scale)}%;top:${100*parent.scrollTop/(h*scale)}%`;
+    };
+    sync();
+    parent.onscroll = sync;
+    map.onclick = (e) => {
+      const box = map.getBoundingClientRect();
+      parent.scrollTo((e.detail ? (e.clientX - box.left) / box.width : .5) * w * scale - width / 2,
+        (e.detail ? (e.clientY - box.top) / box.height : .5) * h * scale - height / 2);
+    };
+  }
   if (active) {
     if (active.x * scale < parent.scrollLeft || (active.x + active.w) * scale > parent.scrollLeft + width) {
       parent.scrollLeft = (active.x + active.w / 2) * scale - width / 2;

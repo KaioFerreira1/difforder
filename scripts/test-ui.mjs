@@ -94,11 +94,11 @@ try {
     await page.click('#tabs [data-tab="dependencies"]');
     await page.click('#detailPane .jump');
     await page.click('#totals .danger');
-    assert.match(await contents('dialog'), /view\.ts/);
+    assert.match(await contents('#modal'), /view\.ts/);
     await page.keyboard.press('Escape');
     await page.click('#showImpact');
     await page.click('.node[data-affected]');
-    assert.match(await contents('dialog'), /view\.ts/);
+    assert.match(await contents('#modal'), /view\.ts/);
     await page.click('#closeDialog');
     await page.click('#expand');
     await page.keyboard.press('Escape');

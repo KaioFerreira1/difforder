@@ -1,4 +1,8 @@
 /// <reference lib="dom" />
+import type { preferenceSchema } from '../../preferences.js';
+import type { preferences } from './preferences.js';
+import type { commands } from './commands.js';
+import type { settingsPanel } from './settings-panel.js';
 import type { OrderedStep } from '../../types.js';
 import type { ReviewData, ProjectSession } from '../../review-types.js';
 import type { projectPicker } from './projects.js';
@@ -13,7 +17,8 @@ import type { drawMap } from './map.js';
 // file:// reports must work offline without module imports or a build server.
 export function mount(
   i: typeof icon, parse: typeof parseDiffLines, render: typeof renderPatch,
-  graph: typeof drawMap, menusFor: typeof createMenus, live?: typeof connect,
+  graph: typeof drawMap, menusFor: typeof createMenus, schema: typeof preferenceSchema,
+  configure: typeof preferences, shortcuts: typeof commands, panel: typeof settingsPanel, live?: typeof connect,
   picker?: typeof projectPicker, ranges?: typeof rangePicker
 ) {
   const get = (id: string) => document.getElementById(id)!;
@@ -46,15 +51,39 @@ export function mount(
   let visible: OrderedStep[] = [];
   let reviewed = new Set<string>();
   let high = new Set<string>();
-  let split = storage.get('layout') === 'split';
-  let wrap = storage.get('wrap') ? storage.get('wrap') === '1' : matchMedia('(max-width: 620px)').matches;
-  let collapsed = storage.get('graph') === 'closed', impact = false, zoom = 1;
+  const state = configure(schema(), initial.live, toast, settingsChanged);
+  const prefs = state.values;
+  const keys = shortcuts(state, i, esc, execute, (...args) => settings(...args));
+  const settings = panel(state, keys, menus, i, esc);
+  let split = false, wrap = false, collapsed = false, impact = false, zoom = 1;
+  const expandedLocks = new Set<string>();
+  let showContext = false;
+  function applyDefaults(keys?: string[]) {
+    const changed = (key: string) => !keys || keys.includes(key);
+    if (changed('editor.layout')) split = prefs['editor.layout'] === 'split';
+    if (changed('editor.wordWrap')) wrap = !!prefs['editor.wordWrap'] ||
+      (!Object.hasOwn(state.target(false), 'editor.wordWrap') && !state.project && matchMedia('(max-width: 620px)').matches);
+    if (changed('graph.visible')) collapsed = !prefs['graph.visible'];
+    if (changed('graph.affected')) impact = !!prefs['graph.affected'];
+    if (changed('graph.zoom')) zoom = Number(prefs['graph.zoom']) / 100;
+    if (changed('review.order')) sort.value = prefs['review.order'] === 'alphabetical' ? 'alpha' : 'topo';
+  }
+  function settingsChanged(changes: string[]) {
+    applyDefaults(changes);
+    if (changes.includes('editor.collapse') || changes.includes('editor.context')) showContext = false;
+    if (changes.includes('review.locks')) expandedLocks.clear();
+    if (changes.some((c) => c.startsWith('keyboard.'))) keys.refresh();
+    if (changes.includes('editor.layout')) storage.set('layout', split ? 'split' : 'unified');
+    if (changes.includes('editor.wordWrap')) storage.set('wrap', wrap ? '1' : '0');
+    if (changes.includes('graph.visible')) storage.set('graph', collapsed ? 'closed' : 'open');
+    if (!loading && key) redraw(false);
+  }
   let loading = false;
   let timer = 0;
   let changed: ReturnType<typeof connect> | undefined;
   function remember() {
     if (loading || !key || !changed) return;
-    changed({ key, file: current, reviewed: [...reviewed].map((p) => files.get(p)!.reviewId),
+    changed({ key, file: prefs['review.remember'] ? current : '', reviewed: (prefs['review.restore'] ? [...reviewed] : []).map((p) => files.get(p)!.reviewId),
       total: files.size, split, wrap, collapsed, alpha: sort.value === 'alpha' });
   }
 
@@ -77,11 +106,6 @@ export function mount(
       modal('Copy ' + label, '<textarea readonly id="manualCopy" aria-label="Copy manually">' + esc(value) + '</textarea>');
       (get('manualCopy') as HTMLTextAreaElement).select();
     }
-  }
-  function theme(value: string) {
-    document.documentElement.dataset.theme = value;
-    get('themeToggle').innerHTML = i(value === 'light' ? 'moon' : 'sun', 17);
-    storage.set('theme', value);
   }
   function badge(file: string) {
     const ext = file.split('.').pop()?.toLowerCase() ?? '';
@@ -119,7 +143,7 @@ export function mount(
   function stats() {
     const added = data.totalAdditions, deleted = data.totalDeletions;
     const percent = Math.round(100 * added / Math.max(1, added + deleted));
-    const breaks = data.breakingExports.length;
+    const breaks = prefs['review.breaking'] ? data.breakingExports.length : 0;
     get('totals').innerHTML = `<span>${i('files')}<strong>${plural(data.totalFiles,'file')}</strong></span>
       <span class="numbers"><b class="pos">+${added}</b> <b class="neg">−${deleted}</b>
       <span class="mini" style="--added:${percent}%"></span></span>
@@ -127,6 +151,7 @@ export function mount(
       ${data.blastRadius.length ? `<button data-do="affected">${i('impact',17)}${data.blastRadius.length} impacted</button>` : ''}
       ${breaks ? `<button class="danger" data-do="alerts">${i('alert',14)}${plural(breaks,'breaking export')}${i('right',12)}</button>` : ''}
       ${data.cycles.length ? `<button class="warning" data-do="cycles">${i('refresh',14)}${plural(data.cycles.length,'cycle')}</button>` : ''}`;
+    get('totals').querySelector<HTMLElement>('.estimate')!.hidden = !prefs['review.estimate'];
     get('inv').innerHTML = `<span title="Backwards dependency reads in alphabetical and dependency order">${data.alphabeticalInversions} ${i('arrow',13)} <b>${data.remainingInversions}</b> inversions</span>`;
     get('progressText').innerHTML = `<strong>${reviewed.size}</strong> / ${data.totalFiles} reviewed`;
     const bar = get('progressBar') as HTMLProgressElement;
@@ -136,7 +161,7 @@ export function mount(
   function queue(scroll: boolean) {
     const alpha = sort.value === 'alpha';
     const term = search.value.trim().toLowerCase();
-    const candidates = data.steps.filter((s) => s.path.toLowerCase().includes(term));
+    const candidates = data.steps.filter((s) => (!prefs['review.generated'] || !s.generated) && s.path.toLowerCase().includes(term));
     const risky = (s: OrderedStep) => s.risks.length > 0 || high.has(s.path);
     const sets = [
       { id: 'all', label: 'All', steps: candidates },
@@ -167,14 +192,14 @@ export function mount(
       const header = last !== title ? `<h3>${esc(title)}</h3>` : '';
       last = title;
       const done = reviewed.has(file.path);
-      const flag = file.risks.some((risk) => risk.severity === 'high');
+      const flag = prefs['review.risks'] && file.risks.some((risk) => risk.severity === 'high');
       const num = alpha ? idx + 1 : file.index;
       return `${header}<div class="entry" data-active="${current === file.path}" data-done="${done}">
         <button class="tick" data-review="${path}" aria-pressed="${done}" aria-label="Toggle reviewed for ${path}" title="Toggle reviewed">
           <span>${short(num)}</span>${i('check',14)}</button>
         <button class="file" data-jump="${path}" aria-current="${file.path === current}" title="${path}">
           ${fileLabel(file.path)}
-          ${flag ? '<span class="neg" title="High risk">' + i('alert',14) + '</span>' : high.has(file.path) ? '<b class="impact-dot" title="High impact"></b>' : ''}
+          ${flag ? '<span class="neg" title="High risk">' + i('alert',14) + '</span>' : prefs['review.risks'] && high.has(file.path) ? '<b class="impact-dot" title="High impact"></b>' : ''}
           <span class="status-${file.status} state">${file.status}</span>
         </button></div>`;
     }).join('') || (data.steps.length ? '<div class="blank">No matching files</div>' : '');
@@ -193,7 +218,7 @@ export function mount(
     get('fit').textContent = Math.round(zoom * 100) + '%';
     btn('zoomIn').disabled = zoom >= 2;
     btn('zoomOut').disabled = zoom <= .5;
-    graph(get('network'), data, { selected: current, alpha: sort.value === 'alpha', impact, zoom, escape: esc });
+    graph(get('network'), data, { selected: current, prefs, alpha: sort.value === 'alpha', impact, zoom, escape: esc });
   }
   function empty(message: string, action = '', label = '') {
     get('filePane').hidden = get('graphShell').hidden = true;
@@ -217,9 +242,9 @@ export function mount(
       <button class="tool" data-do="path" title="Copy file path" aria-label="Copy file path">${i('copy',14)}</button>
       <span class="numbers">${stat}</span>`;
     get('position').textContent = (index + 1) + ' / ' + visible.length;
-    btn('prevBtn').disabled = index < 1;
-    btn('nextBtn').disabled = index + 1 === visible.length;
-    get('markBtn').innerHTML = i(done ? 'circle' : 'check') + '<span>' + (done ? 'Reviewed' : 'Mark reviewed') + '</span><kbd>X</kbd>';
+    btn('prevBtn').disabled = !neighbor(-1);
+    btn('nextBtn').disabled = !neighbor(1);
+    get('markBtn').innerHTML = i(done ? 'circle' : 'check') + '<span>' + (done ? 'Reviewed' : 'Mark reviewed') + '</span><kbd>' + esc(keys.label('mark')) + '</kbd>';
     get('markBtn').setAttribute('aria-pressed', String(done));
     get('markBtn').setAttribute('aria-label', done ? 'Mark unreviewed' : 'Mark reviewed');
     const links = file.dependsOnInDiff.length + file.dependedByInDiff.length;
@@ -237,12 +262,17 @@ export function mount(
     get('filePane').classList.toggle('context-tab', tab !== 'diff');
     pane.classList.toggle('wrapped', wrap);
     if (tab === 'diff') {
+      if (prefs['review.locks'] && /(?:^|\/)(?:[^/]+\.lock|package-lock\.json|pnpm-lock\.yaml|go\.sum)$/.test(file.path)
+          && !expandedLocks.has(file.path)) {
+        pane.innerHTML = '<div class="blank">Lockfile changes are collapsed<button data-do="lock" class="primary">Show changes</button></div>';
+        return;
+      }
       const rows = parse(file.diffText ?? '');
       const fallback = file.binary ? 'Binary file' : file.oldPath ? 'Moved from ' + file.oldPath :
         !file.additions && !file.deletions ? 'No changed lines' : 'Patch unavailable in this report';
-      const banner = file.risks.find((risk) => risk.severity === 'high');
+      const banner = prefs['review.risks'] && file.risks.find((risk) => risk.severity === 'high');
       pane.innerHTML = (banner ? `<button class="inline-alert" data-tab="risks">${i('alert')}${esc(banner.message)}${i('right',13)}</button>` : '') +
-        (rows.length ? render(rows, split, esc, file.language) : '<div class="blank">' + esc(fallback) + '</div>');
+        (rows.length ? render(rows, split, esc, file.language, prefs, showContext) : '<div class="blank">' + esc(fallback) + '</div>');
     } else if (tab === 'dependencies') {
       const outside = affected(file.path);
       pane.innerHTML = `<div class="info"><p>${esc(file.reason)}</p>${file.exportedSymbols.length ? `<h3>Exports</h3><div class="symbols">${file.exportedSymbols.map((sym) => '<code>' + esc(sym) + '</code>').join('')}</div>` : ''}
@@ -273,6 +303,7 @@ export function mount(
       search.value = '';
       filter = 'all';
     }
+    showContext = false;
     current = file;
     tab = 'diff';
     body.classList.remove('queue-open');
@@ -280,15 +311,25 @@ export function mount(
     redraw();
     pane.scrollTo(0, 0);
   }
+  function neighbor(by: number) {
+    let n = visible.findIndex((s) => s.path === current) + by;
+    while (visible[n] && prefs['review.skip'] && reviewed.has(visible[n]!.path)) n += by;
+    return visible[n];
+  }
   function move(by: number) {
-    const next = visible[visible.findIndex((s) => s.path === current) + by];
+    const next = neighbor(by);
     if (next) select(next.path);
   }
   function review(file: string) {
     if (!files.has(file)) return;
     if (reviewed.has(file)) reviewed.delete(file);
     else reviewed.add(file);
-    storage.set(key, JSON.stringify([...reviewed].map((path) => files.get(path)!.reviewId)));
+    if (prefs['review.restore']) storage.set(key, JSON.stringify([...reviewed].map((path) => files.get(path)!.reviewId)));
+    if (current === file && reviewed.has(file) && prefs['review.autoAdvance']) {
+      const index = visible.findIndex((v) => v.path === file);
+      const next = visible.slice(index + 1).find((item) => !prefs['review.skip'] || !reviewed.has(item.path));
+      if (next) { select(next.path); return; }
+    }
     if (filter === 'unreviewed' && current === file) {
       const n = visible.findIndex((s) => s.path === current);
       current = visible[n + 1]?.path ?? visible[n - 1]?.path ?? '';
@@ -326,8 +367,14 @@ export function mount(
       tab = 'diff';
       filter = 'all';
       search.value = '';
-      zoom = 1;
-      impact = false;
+      applyDefaults();
+      if (!state.project) {
+        if (!state.target(false)['editor.layout'] && storage.get('layout')) split = storage.get('layout') === 'split';
+        if (!Object.hasOwn(state.target(false), 'editor.wordWrap') && storage.get('wrap')) wrap = storage.get('wrap') === '1';
+        if (!Object.hasOwn(state.target(false), 'graph.visible') && storage.get('graph')) collapsed = storage.get('graph') === 'closed';
+      }
+      showContext = false;
+      expandedLocks.clear();
     }
     let ids = new Set<string>();
     try { ids = new Set(JSON.parse(storage.get(key) || '[]')); } catch { /* ignore broken state */ }
@@ -337,15 +384,11 @@ export function mount(
       collapsed = session.collapsed;
       sort.value = session.alpha ? 'alpha' : 'topo';
       if (session.key === key) {
-        if (files.has(session.file)) current = session.file;
+        if (prefs['review.remember'] && files.has(session.file)) current = session.file;
         ids = new Set(session.reviewed);
       }
-    } else if (!same && initial.live) {
-      split = storage.get('layout') === 'split';
-      wrap = storage.get('wrap') ? storage.get('wrap') === '1' : matchMedia('(max-width: 620px)').matches;
-      collapsed = storage.get('graph') === 'closed';
-      sort.value = 'topo';
     }
+    if (!prefs['review.restore']) ids.clear();
     reviewed = new Set(data.steps.filter((step) => ids.has(step.reviewId)).map((step) => step.path));
     btn('copyMdBtn').disabled = !markdown;
     document.title = value.name + ' · ' + data.refSpec + ' — difforder';
@@ -371,7 +414,9 @@ export function mount(
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
   };
   get('footerHelp').onclick = get('helpBtn').onclick = () => modal('Keyboard shortcuts', get('shortcuts').innerHTML);
-  get('themeToggle').onclick = () => theme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  get('themeToggle').onclick = () => state.toggleTheme();
+  get('settingsBtn').onclick = () => settings();
+  get('paletteBtn').onclick = keys.open;
   get('copyMdBtn').onclick = () => void copy(markdown, 'Markdown');
   get('queueBtn').onclick = () => body.classList.add('queue-open');
   get('closeQueue').onclick = get('scrim').onclick = () => body.classList.remove('queue-open');
@@ -405,7 +450,7 @@ export function mount(
   get('fit').onclick = () => changeZoom(1);
   get('showImpact').onclick = () => { impact = !impact; draw(); };
   menus.attach(sort, {
-    title: 'Sort files', shortcut: 'T', align: 'end',
+    title: 'Sort files', shortcut: () => keys.label('sort'), matchesShortcut: (event) => keys.binding(event) === 'sort', align: 'end',
     choices: () => [
       { value: 'topo', icon: 'graph', label: 'Dependency order', description: 'Review dependencies first' },
       { value: 'alpha', icon: 'alphabet', label: 'Alphabetical', description: 'File path, A to Z' }
@@ -419,6 +464,8 @@ export function mount(
     const d = button.dataset;
     if (d.do === 'open') { get('openRepo')?.click(); return; }
     if (loading) return;
+    if (d.do === 'lock') { expandedLocks.add(current); detail(); }
+    if (d.do === 'context') { showContext = true; detail(); }
     if (d.jump) select(d.jump);
     if (d.review) review(d.review);
     if (d.tab) { tab = d.tab; detail(); pane.scrollTo(0, 0); }
@@ -431,40 +478,52 @@ export function mount(
     if (d.do === 'affected') modal('Impacted outside this diff', affected());
     if (d.affected) modal('Impacted file', affected(undefined, d.affected));
   });
+  function execute(id: string) {
+    if (id === 'palette') return keys.open();
+    if (id === 'settings') return settings();
+    if (id === 'help') return get('helpBtn').click();
+    if (id === 'project') return get('repoSelect')?.click();
+    if (loading) return;
+    if (id === 'search' && data.steps.length) {
+      body.classList.remove('focused', 'expanded');
+      if (matchMedia('(max-width: 820px)').matches) body.classList.add('queue-open');
+      search.focus();
+    }
+    if (id === 'sort') { sort.value = sort.value === 'topo' ? 'alpha' : 'topo'; redraw(); }
+    if (id === 'refresh') get('refreshLiveBtn')?.click();
+    if (!visible.length) return;
+    if (id === 'next') move(1);
+    if (id === 'previous') move(-1);
+    if (id === 'mark') review(current);
+    if (id === 'split') setSplit(!split);
+    if (id === 'wrap') get('wrap').click();
+    if (id === 'graph') get('toggleGraphBtn').click();
+    if (id === 'focus') get('focus').click();
+  }
   document.addEventListener('keydown', (event) => {
-    if (dialog.open || event.altKey || event.metaKey || event.ctrlKey) return;
-    const k = event.key.toLowerCase();
-    if (k === 'escape') {
+    if (document.querySelector('dialog[open]') || event.isComposing) return;
+    if (event.key === 'Escape') {
       if (document.activeElement === search) { search.value = ''; search.blur(); redraw(); }
       else if (body.classList.contains('expanded')) setExpanded(false);
       else if (body.classList.contains('focused')) get('focus').click();
       else body.classList.remove('queue-open');
       return;
     }
-    if ((event.target as HTMLElement).matches('input,textarea,select,[contenteditable]')) return;
-    if (k === '?') { get('helpBtn').click(); return; }
-    if (loading) return;
-    if (k === '/' && data.steps.length) {
-      event.preventDefault();
-      body.classList.remove('focused', 'expanded');
-      if (matchMedia('(max-width: 820px)').matches) body.classList.add('queue-open');
-      search.focus();
-    }
-    if (k === 't') { sort.value = sort.value === 'topo' ? 'alpha' : 'topo'; redraw(); }
-    if (k === 'r') get('refreshLiveBtn')?.click();
-    if (!visible.length) return;
-    if (k === 'j' || k === 'arrowright') move(1);
-    if (k === 'k' || k === 'arrowleft') move(-1);
-    if (k === 'x' && !event.repeat) review(current);
-    if (k === 's') setSplit(!split);
-    if (k === 'w') get('wrap').click();
-    if (k === 'g') get('toggleGraphBtn').click();
-    if (k === 'f') get('focus').click();
+    if ((event.target as HTMLElement).matches('input,textarea,[contenteditable]')) return;
+    const plain = !event.altKey && !event.metaKey && !event.ctrlKey;
+    const id = plain && event.key === 'ArrowRight' ? 'next' : plain && event.key === 'ArrowLeft' ? 'previous' : keys.binding(event);
+    if (!id || (!initial.live && ['refresh','project'].includes(id))) return;
+    event.preventDefault();
+    if (!event.repeat || ['next','previous'].includes(id)) execute(id);
   });
   new ResizeObserver(() => { if (!loading) draw(); }).observe(get('canvas'));
-  theme(storage.get('theme') === 'light' ? 'light' : 'dark');
+  keys.refresh();
+  if (location.hash === '#settings') {
+    if (initial.live) history.replaceState(null, '', location.pathname);
+    settings();
+  }
   if (initial.live && live && picker && ranges) {
-    changed = live(initial.live, { busy, update, modal, escape: esc, icon: i, toast, copy, menus }, picker, ranges);
+    changed = live(initial.live, { busy, update, modal, escape: esc, icon: i, toast, copy, menus, state }, picker, ranges);
   } else {
     get('repoLabel').textContent = initial.name;
     get('refLabel').textContent = data.refSpec;

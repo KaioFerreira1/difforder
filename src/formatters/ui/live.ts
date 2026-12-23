@@ -6,6 +6,7 @@ import type { rangePicker } from './ranges.js';
 
 export type ReviewView = Omit<ProjectSession, 'branch' | 'range'>;
 export interface LiveHandlers {
+  state: import('./preferences.js').PreferenceState;
   menus: ReturnType<typeof createMenus>;
   update: (data: ReviewData, session?: ProjectSession) => void;
   busy: (message: string, error?: boolean) => void;
@@ -75,6 +76,7 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers, picker: 
   }
   async function load(item: Project | null) {
     project = item;
+    handlers.state.select(item?.id ?? '');
     activeRepo = item?.path || '';
     const path = activeRepo;
     const signal = begin('Reading revisions…');
@@ -90,7 +92,7 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers, picker: 
       get('empty').innerHTML = '<div class="project-welcome">' + handlers.icon('folder', 32) +
         '<h2>Choose a project</h2><p>Link a folder on your computer. You can connect Git later.</p>' +
         '<button class="primary" data-do="open">' + handlers.icon('plus') + 'Add project</button>' +
-        '<button class="secondary" id="showProjects">Switch project <kbd>Ctrl P</kbd></button></div>';
+        '<button class="secondary" id="showProjects">Switch project <kbd>' + handlers.escape(String(handlers.state.values['keyboard.project']).replace('Mod', settings.platform === 'darwin' ? '⌘' : 'Ctrl')) + '</kbd></button></div>';
       get('showProjects').onclick = () => get('repoSelect').click();
       return;
     }
@@ -115,7 +117,7 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers, picker: 
     try {
       const info = await api<RepoRefsInfo>('refs', { repo: path }, signal);
       branchName = info.currentBranch;
-      range.load(info, item.session?.branch === branchName ? item.session.range : undefined);
+      range.load(info, handlers.state.values['projects.comparison'] && item.session?.branch === branchName ? item.session.range : undefined);
       refresh.disabled = false;
       await analyze();
     } catch (err) { fail(err, signal); }

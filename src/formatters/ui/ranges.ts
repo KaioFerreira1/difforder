@@ -119,7 +119,7 @@ export function rangePicker(ui: LiveHandlers, onChange: () => void) {
     const fallback = presets.find((p) => p.id === 'head3') ?? presets.find((p) => p.id === 'head1');
     const initial = branch?.id ?? (info.dirtyCount ? 'working' : fallback?.id ?? 'working');
     const restore = saved && (saved.startsWith('custom:') || choices.some((item) => item.value === saved));
-    select(restore ? saved : initial);
+    select(restore ? saved : initial === 'working' && ui.state.values['review.untracked'] ? 'untracked' : initial);
     trigger.disabled = false;
   }
   function params(): Record<string, string> {

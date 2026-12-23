@@ -13,7 +13,9 @@ export interface Choice {
 interface MenuOptions {
   title: string;
   search?: string;
-  shortcut?: string;
+  shortcut?: () => string;
+  matchesShortcut?: (event: KeyboardEvent) => boolean;
+  fontPreview?: boolean;
   align?: 'start' | 'end';
   choices: () => Choice[];
   select: (value: string) => void;
@@ -47,7 +49,7 @@ export function createMenus(i: typeof icon, esc: (text: string) => string) {
       ? `<div class="menu-search">${i('search',17)}<input type="search" role="combobox" aria-autocomplete="list"
           aria-expanded="true" aria-controls="${listId}" aria-label="${esc(search)}" placeholder="${esc(search)}"
           autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>`
-      : `<h3 class="menu-heading">${name}${shortcut ? '<kbd>' + esc(shortcut) + '</kbd>' : ''}</h3>`) +
+      : `<h3 class="menu-heading">${name}${shortcut ? '<kbd></kbd>' : ''}</h3>`) +
       `<div class="choices" id="${listId}" role="listbox" aria-label="${name}"></div>
       <div class="no-choices" role="status" hidden>No matches found</div>` +
       (action ? `<div class="menu-footer"><button type="button">${i(action.icon)}${esc(action.label)}${i('right',14)}</button></div>` : '');
@@ -98,6 +100,12 @@ export function createMenus(i: typeof icon, esc: (text: string) => string) {
           <span class="choice-tick">${selected ? i('check',16) : ''}</span></div>`;
       }).join('');
       rows = Array.from(list.querySelectorAll<HTMLElement>('[role=option]'));
+      if (options.fontPreview) {
+        for (const row of rows) {
+          const font = row.dataset.value;
+          if (font !== 'System') row.querySelector<HTMLElement>('.choice-text')!.style.fontFamily = '"' + font + '",var(--ui)';
+        }
+      }
       empty.hidden = rows.length > 0;
       list.scrollTop = 0;
       const selected = rows.findIndex((row) => row.dataset.value === trigger.value);
@@ -112,11 +120,23 @@ export function createMenus(i: typeof icon, esc: (text: string) => string) {
       if (panel.hidden) return;
       if (!trigger.offsetWidth) { close(); return; }
       position(panel, trigger, options.align === 'end');
+      const rect = trigger.getBoundingClientRect();
+      const bounds = trigger.closest('dialog')?.getBoundingClientRect();
+      const top = bounds?.top ?? 0, bottom = bounds?.bottom ?? innerHeight;
+      if (rect.top - top > bottom - rect.bottom) {
+        panel.style.top = 'auto';
+        panel.style.bottom = innerHeight - rect.top + 6 + 'px';
+        panel.style.maxHeight = Math.max(0, rect.top - top - 16) + 'px';
+      } else {
+        panel.style.bottom = 'auto';
+        if (bounds) panel.style.maxHeight = Math.max(0, bottom - rect.bottom - 16) + 'px';
+      }
     }
     function open() {
       panel.hidden = false;
       trigger.setAttribute('aria-expanded', 'true');
       if (input) input.value = '';
+      if (shortcut) panel.querySelector('kbd')!.textContent = shortcut();
       place();
       render();
       focus.focus({ preventScroll: true });
@@ -146,8 +166,7 @@ export function createMenus(i: typeof icon, esc: (text: string) => string) {
     };
     panel.onkeydown = (event) => {
       const key = event.key;
-      if (shortcut && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey &&
-          key.toUpperCase() === shortcut) {
+      if (!event.isComposing && options.matchesShortcut?.(event)) {
         close(true);
         return; // Let the page handle its existing keyboard shortcut.
       }
@@ -170,11 +189,14 @@ export function createMenus(i: typeof icon, esc: (text: string) => string) {
       const node = event.target as Node;
       if (!panel.hidden && !trigger.contains(node) && !panel.contains(node)) close();
     };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('focusin', outside);
-    window.addEventListener('resize', place);
-    window.visualViewport?.addEventListener('resize', place);
-    return close;
+    const events = new AbortController();
+    const listeners = { signal: events.signal };
+    document.addEventListener('pointerdown', outside, listeners);
+    document.addEventListener('focusin', outside, listeners);
+    trigger.closest('#settingsBody')?.addEventListener('scroll', place, listeners);
+    window.addEventListener('resize', place, listeners);
+    window.visualViewport?.addEventListener('resize', place, listeners);
+    return Object.assign(close, { destroy() { events.abort(); panel.remove(); } });
   }
   return { attach, position };
 }

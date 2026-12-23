@@ -19,6 +19,7 @@ export function shell(live: boolean): string {
     ] },
     { name: 'Workspace', icon: 'terminal', keys: [
       ...(live ? [['Refresh analysis', 'R'], ['Switch project', 'Ctrl / ⌘', 'P']] : []),
+      ['Open settings', 'Ctrl', ','], ['Command palette', 'Ctrl', 'Shift', 'P'],
       ['Keyboard shortcuts', '?'], ['Close panel', 'Esc']
     ] }
   ];
@@ -47,8 +48,10 @@ export function shell(live: boolean): string {
         <span class="picker ref">${i('branch',15)}<span id="refLabel"></span></span>`}
     </div>
     <div class="right-tools">
+      ${tool('paletteBtn','command','Command palette (Ctrl+Shift+P)')}
       ${tool('helpBtn','keys','Keyboard shortcuts (?)')}
       ${tool('themeToggle','sun','Toggle theme')}
+      ${tool('settingsBtn','gear','Settings (Ctrl+,)')}
       ${tool('copyMdBtn','clipboard','Copy review as Markdown','<span>Copy Markdown</span>')}
     </div>
   </header>
@@ -69,7 +72,7 @@ export function shell(live: boolean): string {
           </button>
           ${tool('closeQueue','close','Close review queue')}
         </div>
-        <label class="search">${i('search')}<input type="search" id="searchBox" aria-label="Filter files" placeholder="Filter files…" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
+        <label class="search">${i('search')}<input type="search" id="searchBox" aria-label="Filter files" placeholder="Filter files…" autocomplete="off" spellcheck="false"><kbd data-key="search">/</kbd></label>
         <div class="filters" id="filters"></div>
       </div>
       <nav id="stepList" aria-label="Changed files"></nav>
@@ -117,9 +120,28 @@ export function shell(live: boolean): string {
   </div>
   <footer>
     <span class="status"><b></b><span id="liveStatus" role="status">${live ? 'Connecting' : 'Offline report'}</span></span>
-    <button id="footerHelp"><kbd>J</kbd><kbd>K</kbd> Navigate <kbd>X</kbd> Review <kbd>/</kbd> Search <kbd>?</kbd> Shortcuts</button>
+    <button id="footerHelp"><kbd data-key="next">J</kbd><kbd data-key="previous">K</kbd> Navigate <kbd data-key="mark">X</kbd> Review <kbd data-key="search">/</kbd> Search <kbd data-key="help">?</kbd> Shortcuts</button>
     <span id="meta"></span>
   </footer>
+  <dialog id="palette" aria-label="Command palette">
+    <div class="menu-search">${i('command',18)}<input type="search" autocomplete="off" spellcheck="false" role="combobox"
+      aria-expanded="true" aria-controls="commandList" aria-label="Search commands" placeholder="Type a command…"><kbd>Esc</kbd></div>
+    <div id="commandList" role="listbox" aria-label="Commands"></div>
+  </dialog>
+  <dialog id="preferences" aria-label="Settings">
+    <div class="settings-layout">
+      <nav id="settingsNav" aria-label="Settings categories">
+        <div class="settings-title">${i('gear',19)}Settings</div>
+        <label class="search">${i('search',15)}<input id="settingsSearch" type="search" placeholder="Search settings…" aria-label="Search settings" autocomplete="off"></label>
+        <div id="settingsGroups"></div>
+      </nav>
+      <section class="settings-content">
+        <div class="pref-head"><h2 id="prefTitle"></h2><div id="scope"></div>${tool('closeSettings','close','Close settings')}</div>
+        <div id="settingsBody"></div>
+        <div class="pref-bottom"><span role="status" id="saveStatus">Changes save automatically</span><button id="resetSection">${i('refresh',13)}Reset section</button></div>
+      </section>
+    </div>
+  </dialog>
   <dialog id="modal" aria-labelledby="modalTitle">
     <div class="modal-head"><h2 id="modalTitle"></h2>${tool('closeDialog','close','Close dialog')}</div>
     <div id="modalBody"></div>

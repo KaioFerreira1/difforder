@@ -9,6 +9,7 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
   select: (item: Project | null) => void, save: () => Promise<void>) {
   const get = (id: string) => document.getElementById(id)!;
   const { icon: i, escape: esc, toast } = ui;
+  const prefs = ui.state.values;
   const panel = get('projects');
   const list = get('projectList');
   const trigger = get('repoSelect');
@@ -59,18 +60,19 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
   function metadata(p: ProjectSummary) {
     const state = status.get(p.id);
     if (p.missing || state?.missing) return '<span class="warning">Folder unavailable</span>';
-    if (manage) return esc(p.path);
+    if (manage || prefs['projects.path']) return '<span title="' + esc(p.path) + '">' + esc(p.path) + '</span>';
     if (!(state?.git ?? p.git)) return 'No Git';
     if (state?.failed) return 'Status unavailable';
     const branch = state?.branch || p.progress?.branch;
     if (!branch) return 'Checking status…';
     const progress = p.progress?.total && p.progress.branch === branch && p.progress.done < p.progress.total
       ? `<span class="pending">${p.progress.total - p.progress.done} to review</span>` : '';
+    if (!prefs['projects.branch']) return progress || 'Git repository';
     return i('branch',12) + `<span>${esc(branch)}</span>${progress}`;
   }
   function badge(p: ProjectSummary) {
     const count = status.get(p.id)?.dirty;
-    if (count === undefined || p.missing || manage) return '';
+    if (!prefs['projects.changes'] || count === undefined || p.missing || manage) return '';
     return count ? `<span class="change-count" title="${count} changed files">${count}</span>`
       : `<span class="clean-tree" title="Clean working tree">${i('circle',14)}</span>`;
   }
@@ -131,7 +133,9 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
         </div>`).join('');
     }
     list.innerHTML = group('Pinned', 'pin', items.filter((p) => p.pinned)) +
-      group('Recent', 'time', items.filter((p) => !p.pinned).sort(recentFirst)) ||
+      group('Recent', 'time', items.filter((p) => !p.pinned)
+        .sort(prefs['projects.order'] === 'recent' ? recentFirst : (a, b) => a.name.localeCompare(b.name))
+        .slice(0, q || manage ? undefined : Number(prefs['projects.limit']))) ||
       `<div class="project-blank">${i(q ? 'search' : 'folder',24)}<strong>${q ? 'No matching projects' : 'No linked projects'}</strong>
         ${q ? 'Try a folder or branch name.' : 'Add a folder to keep it here.'}</div>`;
     if (current && !q) list.insertAdjacentHTML('beforeend', action('close','close','Close project','project-close'));
@@ -236,7 +240,7 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
       results.textContent = 'Looking for repositories…';
       get('projectError').textContent = '';
       try {
-        const data = await request<{repos: DiscoveredRepo[]}>('repos?root=' + encodeURIComponent(path.value.trim()));
+        const data = await request<{repos: DiscoveredRepo[]}>('repos?root=' + encodeURIComponent(path.value.trim()) + '&depth=' + prefs['projects.depth']);
         results.replaceChildren();
         for (const repo of data.repos) {
           const button = document.createElement('button');
@@ -366,12 +370,7 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
     if (!panel.hidden && !panel.contains(node) && !trigger.contains(node)) close();
   });
   document.addEventListener('keydown', (event) => {
-    if (dialog.open) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
-      event.preventDefault();
-      trigger.click();
-      return;
-    }
+    if (document.querySelector('dialog[open]')) return;
     if (panel.hidden) return;
     event.stopImmediatePropagation();
     const controls = Array.from(list.querySelectorAll<HTMLButtonElement>('button:not(.project-more)'));
@@ -401,7 +400,7 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
     const fromTray = hash.startsWith('project=') && find(hash.slice(8));
     if (fromTray || hash === 'projects') history.replaceState(null, '', location.pathname);
     const preferred = settings.initialRepo;
-    const item = fromTray || (preferred ? library.projects.find((p) => p.path === preferred) : find(library.active || ''));
+    const item = fromTray || (preferred ? library.projects.find((p) => p.path === preferred) : prefs['projects.last'] ? find(library.active || '') : undefined);
     if (item && !item.missing) await activate({ op: 'open', id: item.id });
     else if (preferred) select({ id: '', name: preferred.split(/[/\\]/).pop() || preferred, path: preferred,
       pinned: false, opened: 0, color: 'accent', icon: 'folder' });

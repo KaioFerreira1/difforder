@@ -6,6 +6,13 @@ import { formatMarkdown } from './markdown.js';
 import { shell } from './ui/shell.js';
 import { styles } from './ui/styles.js';
 import { icon } from './ui/icons.js';
+import { preferenceSchema } from '../preferences.js';
+import { preferences } from './ui/preferences.js';
+import { settingsPanel } from './ui/settings-panel.js';
+import { commands } from './ui/commands.js';
+import { themes } from './ui/themes.js';
+import { settingsStyles } from './ui/settings-styles.js';
+import { fontStyles } from './fonts.js';
 import { mount } from './ui/client.js';
 import { createMenus } from './ui/menus.js';
 import { menuStyles } from './ui/menu-styles.js';
@@ -43,7 +50,7 @@ export function formatHtml(result: AnalysisResult, options: HtmlFormatOptions = 
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
     .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   const browser = options.liveServer ? `, ${connect}, ${projectPicker}, ${rangePicker}` : '';
-  const script = `(${mount})(${icon}, ${parseDiffLines}, ${renderPatch}, ${drawMap}, ${createMenus}${browser});`;
+  const script = `(${mount})(${icon}, ${parseDiffLines}, ${renderPatch}, ${drawMap}, ${createMenus}, ${preferenceSchema}, ${preferences}, ${commands}, ${settingsPanel}${browser});`;
   return `<!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
@@ -51,7 +58,7 @@ export function formatHtml(result: AnalysisResult, options: HtmlFormatOptions = 
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>difforder</title>
   <link rel="icon" href="data:,">
-  <style>${styles}${menuStyles}${options.liveServer ? projectStyles : ''}</style>
+  <style>${fontStyles()}${styles}${menuStyles}${options.liveServer ? projectStyles : ''}${themes}${settingsStyles}</style>
 </head>
 <body>
   ${shell(!!options.liveServer)}

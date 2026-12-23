@@ -84,6 +84,7 @@ final class MenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let enabled = settings?.startup == true
         let toggle = command("Start at login", enabled ? "startup off" : "startup on")
         toggle.state = enabled ? .on : .off
+        options.addItem(command("Open settings…", "#settings"))
         options.addItem(toggle)
         options.addItem(command("Manage projects…", "#projects"))
         options.addItem(command("Copy local URL", "copy"))
