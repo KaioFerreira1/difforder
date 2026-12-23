@@ -1,6 +1,6 @@
 {
   "name": "difforder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Stop reviewing pull requests in alphabetical order. Dependency-ordered git diff, blast radius, and guided PR reviews — deterministic, AST-aware, zero LLM.",
   "keywords": [
     "git",
