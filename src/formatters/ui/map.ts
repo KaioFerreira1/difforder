@@ -47,7 +47,7 @@ export function drawMap(container: HTMLElement, data: Pick<AnalysisResult, 'step
   const rows = compact.reduce((size, col) => Math.max(size, col.length), 0);
   const stride = Math.max(105, ...widths) + 24 * spacing;
   const minGap = 44 * spacing;
-  const natural = vertical ? rows * stride + 24 : widths.reduce((sum, w) => sum + w, 0) + (n - 1) * minGap + 52;
+  const natural = vertical ? rows * stride + 64 : widths.reduce((sum, w) => sum + w, 0) + (n - 1) * minGap + 52;
   const scale = Math.max(.75, Math.min(1, width / natural)) * zoom;
   const gap = Math.max(minGap, Math.min(105 * spacing, (width / scale - natural) / Math.max(1, n - 1) + minGap));
   const fullWidth = vertical ? natural : natural + (gap - minGap) * Math.max(0, n - 1);
@@ -100,9 +100,14 @@ export function drawMap(container: HTMLElement, data: Pick<AnalysisResult, 'step
       const sign = a.y <= b.y ? 1 : -1;
       const y1 = a.y + sign * 17, y2 = b.y - sign * 17;
       const track = (y1 + y2) / 2;
-      const side = x1 < w / 2 ? 10 : w - 10;
+      const lane = 10 + ((a.index + b.index) % 4) * 6;
+      const side = x2 < w / 2 || (x2 === w / 2 && b.index % 2 === 0) ? lane : w - lane;
+      const turn = Math.min(24, (stepY - 34) * .46) * sign;
+      const inset = side < w / 2 ? 20 : -20;
       d = a.y === b.y ? `M${x1},${y1} Q${(x1+x2)/2},${a.y+50} ${x2},${y1}`
-        : far ? `M${x1},${y1} C${x1},${y1+24*sign} ${side},${y1} ${side},${track} S${x2},${y2-24*sign} ${x2},${y2}`
+        : far ? `M${x1},${y1} Q${x1},${y1+turn} ${x1-inset},${y1+turn} H${side+inset}
+          Q${side},${y1+turn} ${side},${y1+2*turn} V${y2-2*turn}
+          Q${side},${y2-turn} ${side+inset},${y2-turn} H${x2-inset} Q${x2},${y2-turn} ${x2},${y2}`
         : `M${x1},${y1} C${x1},${track} ${x2},${track} ${x2},${y2}`;
     } else if (same) {
       d += ` C${start + 26},${a.y} ${end + 26},${b.y} ${end},${b.y}`;

@@ -58,6 +58,11 @@ body { font-family:var(--ui); font-size:var(--size) }
 .mini-map b.current { background:var(--accent); height:5px }
 .mini-map span { position:absolute; border:1px solid var(--accent); background:color-mix(in srgb,var(--accent) 10%,transparent) }
 .closed .mini-map { display:none }
+@media(max-width:620px) {
+  .mini-map { width:72px; height:42px; right:4px; bottom:4px; opacity:.78 }
+  .mini-map:hover,.mini-map:focus-visible { opacity:1 }
+  .mini-map b { height:2px }
+}
 @keyframes panel-rise { from { opacity:0; transform:translateY(5px) scale(.995) } }
 @keyframes trace { from { stroke-dashoffset:28 } to { stroke-dashoffset:0 } }
 @keyframes settle { from { opacity:.45; transform:translateY(4px) } }
