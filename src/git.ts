@@ -10,7 +10,8 @@ function runGit(repoRoot: string, args: string[]): string {
     cwd: repoRoot,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe']
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true
   });
 }
 
@@ -18,7 +19,8 @@ export function getRepoRoot(cwd: string = process.cwd()): string {
   const out = execFileSync('git', ['rev-parse', '--show-toplevel'], {
     cwd,
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe']
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true
   }).trim();
   return out;
 }

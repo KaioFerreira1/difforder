@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -72,20 +72,50 @@ function safeGit(cwd: string, args: string[]): string | null {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 4000
+      timeout: 4000,
+      windowsHide: true
     }).trim();
   } catch {
     return null;
   }
 }
 
-function inspectGitRepo(repoPath: string): DiscoveredRepo | null {
-  const root = safeGit(repoPath, ['rev-parse', '--show-toplevel']);
-  if (!root) return null;
-  const resolved = path.resolve(root);
-  const branch = safeGit(resolved, ['rev-parse', '--abbrev-ref', 'HEAD']) || 'HEAD';
-  const porcelain = safeGit(resolved, ['status', '--porcelain']) || '';
-  const dirtyCount = porcelain ? porcelain.split(/\r?\n/).filter(Boolean).length : 0;
+/**
+ * Reads branch name directly from `.git/HEAD` with zero subprocess spawns (instant & silent on Windows).
+ */
+function readBranchFast(repoDir: string): string {
+  try {
+    const dotGit = path.join(repoDir, '.git');
+    let gitDir = dotGit;
+    if (statSync(dotGit).isFile()) {
+      const ptr = readFileSync(dotGit, 'utf8').trim();
+      const match = /^gitdir:\s*(.+)$/i.exec(ptr);
+      if (match) {
+        gitDir = path.resolve(repoDir, match[1]!.trim());
+      }
+    }
+    const headRaw = readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    const refMatch = /^ref:\s*refs\/heads\/(.+)$/.exec(headRaw);
+    if (refMatch) return refMatch[1]!;
+    return headRaw.slice(0, 7) || 'HEAD';
+  } catch {
+    return 'HEAD';
+  }
+}
+
+function inspectGitRepo(repoPath: string, withDirtyCount = false): DiscoveredRepo | null {
+  const resolved = path.resolve(repoPath);
+  if (!existsSync(path.join(resolved, '.git'))) {
+    const root = safeGit(resolved, ['rev-parse', '--show-toplevel']);
+    if (!root) return null;
+    return inspectGitRepo(root, withDirtyCount);
+  }
+  const branch = readBranchFast(resolved);
+  let dirtyCount = 0;
+  if (withDirtyCount) {
+    const porcelain = safeGit(resolved, ['status', '--porcelain']) || '';
+    dirtyCount = porcelain ? porcelain.split(/\r?\n/).filter(Boolean).length : 0;
+  }
 
   return {
     path: resolved,
