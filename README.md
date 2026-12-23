@@ -140,11 +140,16 @@ Run `difforder daemon start --no-open` to start a background session manually.
 
 [See the project switcher in the light theme](docs/projects-light.png)
 
-Use the **folder with a plus** to add a trusted local Git repository. Browse
-for a folder, paste a path or scan a parent directory and choose a result.
-Only folders you link appear in the library. The **project name** opens the
+Click the **folder with a plus** to open your system's folder picker.
+Select a folder to link it immediately. The **project name** opens the
 switcher. Press Ctrl+P or ⌘P to search by name, path or branch. Arrow keys
 move through matches and Enter opens the selection.
+
+You can link any local folder, including an empty folder. **No Git** means
+the selected folder has no repository of its own. Use **Find repositories**
+to look up to two levels inside it, or **Check again** after setting up Git.
+The folder stays linked either way. To paste a path, use **Add by path…**
+in the project switcher.
 
 - Pin projects and drag to reorder them, or use **Move up** and **Move down**.
 - Use the three-dot menu to rename a project, pick a color and icon, open
@@ -174,6 +179,7 @@ should have access to the diff.
 
 | Key | Action |
 | --- | --- |
+| `Ctrl+P` / `⌘P` | Switch project in the live UI |
 | `J` / `K` | Next / previous file |
 | `X` | Mark reviewed or unreviewed |
 | `/` | Search files |
