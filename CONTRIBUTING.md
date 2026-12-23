@@ -37,6 +37,8 @@ checks the dependency order. Compare timings on the same machine.
 - `src/formatters/ui/` shared browser components for live and offline review
 - `src/server.ts` and `src/analysis-worker.ts` local API and analysis worker
 - `src/cli.ts`, `src/tui.ts`, `src/action.ts` CLI, interactive review TUI, GitHub Action
+- `src/projects.ts` and `src/project-api.ts` local library and authenticated project routes
+- `desktop/` native Windows notification area and macOS status menu
 - `src/desktop.ts` and `src/update.ts` desktop commands and release checks
 - `scripts/install.mjs` and `scripts/login.mjs` setup, rollback and user login items
 - `tests/` Vitest unit and temporary-repo integration tests
@@ -47,9 +49,20 @@ Run `npm run package:desktop` to build `difforder-desktop.tar.gz`. It contains
 the compiled CLI, installer scripts, package metadata and license. Test the
 archive in a separate profile before publishing.
 
+On Windows or macOS, `npm run package:native` compiles the menu and bundles
+the current Node executable with its upstream license. Windows uses the .NET
+Framework C# compiler and macOS uses `xcrun swiftc`. The generated `native/`
+and `engine/` directories and archives stay out of version control.
+
+Run `node scripts/test-native.mjs` after packaging. It tests the extracted archive
+with a private home directory and a PATH without Node or npm. The Windows
+test also exercises migration from the original npm link. Browser coverage
+includes project switching, customization, reordering and session restoration.
+Pass `--screenshots` to `node scripts/test-projects.mjs` to refresh both previews.
+
 Use a stable tag matching the version in `package.json`, such as `v1.2.3`.
-The release workflow checks the version and attaches the archive to the
-GitHub release. The updater looks for that filename and the
+The release workflow checks the version and attaches the generic archive
+and platform builds to GitHub. The updater selects a matching build and checks the
 [asset digest](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
 It ignores unpublished commits and never installs an older version.
 
@@ -64,6 +77,6 @@ It ignores unpublished commits and never installs an older version.
 
 - Keep `dependencies` in `package.json` empty (zero runtime dependencies).
 - Keep embedded browser functions self-contained. Test the generated HTML without a server.
-- Run `git` only via `execFileSync` / `spawnSync` with argument arrays.
+- Run `git` with argument arrays and no shell interpolation.
 - Rebuild `action/index.mjs` (`npm run build`) whenever `src/` changes.
 - Use Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `ci:`, `chore:`).

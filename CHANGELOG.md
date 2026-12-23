@@ -14,6 +14,12 @@
 - Per-user Windows and macOS installation with optional startup at login.
 - `difforder help`, `doctor`, `restart`, `startup`, `update` and `uninstall`.
 - Verified GitHub release downloads and recovery after failed updates.
+- A project switcher with search, pins, drag ordering, custom labels and
+  icons, working-tree status, folder reconnection and saved review sessions.
+- Windows notification area and macOS menu bar controls for projects,
+  diagnostics, updates, login preferences and server management.
+- Platform archives with a private runtime and a CLI that works without
+  a system Node.js installation.
 
 ### Changed
 

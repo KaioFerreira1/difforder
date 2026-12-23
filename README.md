@@ -13,10 +13,9 @@ lists files outside the diff that depend on what changed.
 
 ## Install
 
-Use Git and Node.js with npm. For a source install, use Node.js 22.12+ (22.x)
-or 24.x. The built CLI needs Node.js 18.18 or later. Run the installer as
-your regular user. Review [install.ps1](install.ps1) or [install.sh](install.sh)
-before running a remote script.
+Install Git first. The Windows and macOS desktop packages include a private
+Node.js runtime. Run the installer as your regular user. Review the
+[PowerShell](install.ps1) or [shell](install.sh) script before running it.
 
 **Windows PowerShell**
 
@@ -30,9 +29,16 @@ irm https://raw.githubusercontent.com/KaioFerreira1/difforder/main/install.ps1 |
 curl -fsSL https://raw.githubusercontent.com/KaioFerreira1/difforder/main/install.sh | sh
 ```
 
-From an existing checkout or an extracted desktop release, run
-`.\install.ps1` on Windows or `sh install.sh` on macOS. The local installers use
-the files next to them. The remote commands fetch the current `main` branch.
+The remote commands look for a compatible stable release on GitHub. If there
+is no matching package yet, they build from `main`. A source build requires
+Node.js 22.12+ (22.x) or 24.x with npm. On macOS, install the Xcode Command
+Line Tools to build the Swift menu.
+
+You can also extract a release and run `.\install.ps1` on Windows or
+`sh install.sh` on macOS. Choose `difforder-win32-x64.tar.gz` for Windows x64,
+`difforder-darwin-arm64.tar.gz` for Apple silicon or `difforder-darwin-x64.tar.gz`
+for an Intel Mac. The generic `difforder-desktop.tar.gz` uses system Node.js
+and npm. It has no native menu.
 
 The installer starts the review server in the background and opens your browser.
 You can close the terminal. On Windows, look for **difforder** in the Start menu.
@@ -45,7 +51,7 @@ actual URL if that port was busy.
 | See commands and examples | `difforder help` |
 | Get help with one command | `difforder help update` |
 | Open the browser or start a stopped server | `difforder daemon open` |
-| Check Node, Git, npm, the command, login and server | `difforder doctor` |
+| Check the runtime, Git, CLI, login and server | `difforder doctor` |
 | Restart with saved settings | `difforder restart` |
 | Stop this session | `difforder daemon stop` |
 | Disable or enable startup at the next login | `difforder startup off` or `difforder startup on` |
@@ -53,12 +59,23 @@ actual URL if that port was busy.
 | Install a newer stable release | `difforder update` |
 | Remove the managed installation and login item | `difforder uninstall` |
 
+### Desktop menu
+
+Look for the difforder arrows in the Windows notification area or macOS
+menu bar. Open a recent project, check for updates, change startup settings,
+run diagnostics, restart the server or quit from the menu. Windows may put
+the icon under **Show hidden icons**. In Task Manager, `difforder.exe` owns the
+menu and `node.exe` runs the local server. `difforder daemon status` prints the
+process IDs. Closing a browser tab leaves the server running.
+
 ### Settings and updates
 
 The Windows installer creates per-user Start menu and Startup shortcuts.
 On macOS it writes a [LaunchAgent](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html).
-When the npm prefix is shared, macOS uses `~/.local/bin` and can add a
-marked PATH entry to your shell profile. Open a new terminal to pick it up.
+On a fresh desktop install, macOS uses `~/.local/bin` and can add a marked
+PATH entry to your shell profile. Windows uses an existing per-user npm
+command directory on PATH or adds `~/.difforder/bin` to your user PATH.
+Open a new terminal to pick up a new PATH entry.
 Linux supports `sh install.sh` and manual background sessions.
 
 | Installer option | Windows | macOS |
@@ -116,6 +133,32 @@ mark a file reviewed, `b` to toggle affected files and `q` to quit.
 
 Run `difforder daemon start --no-open` to start a background session manually.
 `difforder daemon open` reuses it.
+
+## Projects
+
+![Pinned and recent repositories in the project switcher](docs/projects.png)
+
+[See the project switcher in the light theme](docs/projects-light.png)
+
+Use the **folder with a plus** to add a trusted local Git repository. Browse
+for a folder, paste a path or scan a parent directory and choose a result.
+Only folders you link appear in the library. The **project name** opens the
+switcher. Press Ctrl+P or ⌘P to search by name, path or branch. Arrow keys
+move through matches and Enter opens the selection.
+
+- Pin projects and drag to reorder them, or use **Move up** and **Move down**.
+- Use the three-dot menu to rename a project, pick a color and icon, open
+  the folder, copy its path or remove its link. Removing a link leaves Git
+  and the files on disk alone.
+- The count shows changed working-tree files. The review count comes from
+  the last saved comparison. A check in a circle means a clean working tree.
+- Select **Close project** to clear the active review. If a folder moves,
+  select **Reconnect folder** to point its saved entry at the new location.
+
+The local library lives in `~/.difforder/projects.json`. It remembers the
+last project, comparison, file, patch fingerprints, sort and layout. A
+changed patch needs another review. If the checked-out branch changes,
+difforder chooses a comparison for that branch and leaves Git untouched.
 
 ## Browser review
 
