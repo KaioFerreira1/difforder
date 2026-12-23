@@ -59,6 +59,40 @@ export interface BlastRadiusEntry {
   layer: ArchitecturalLayer;
 }
 
+export type RiskSeverity = 'high' | 'medium' | 'low';
+
+export type RiskKind =
+  | 'breaking-export'
+  | 'circular-dep'
+  | 'high-blast-radius'
+  | 'no-test-changes'
+  | 'workflow-change'
+  | 'migration-change'
+  | 'dependency-change';
+
+export interface RiskSignal {
+  kind: RiskKind;
+  severity: RiskSeverity;
+  file: string;
+  message: string;
+  details?: string[];
+}
+
+export interface BreakingExportAlert {
+  file: string;
+  removedExports: string[];
+  referencedByUntouched: Array<{ file: string; symbols: string[] }>;
+  referencedByChanged: Array<{ file: string; symbols: string[] }>;
+}
+
+export interface DifforderConfig {
+  ignore?: string[];
+  prioritize?: string[];
+  blastDepth?: number;
+  failOnCycles?: boolean;
+  failOnBreaking?: boolean;
+}
+
 export interface OrderedStep {
   index: number;
   path: string;
@@ -71,10 +105,13 @@ export interface OrderedStep {
   layer: ArchitecturalLayer;
   language: string | null;
   cycleId: number | null;
+  topologicalDepth: number;
   dependsOnInDiff: string[];
   dependedByInDiff: string[];
   untouchedDependentsCount: number;
   exportedSymbols: string[];
+  removedExports: string[];
+  risks: RiskSignal[];
   estimatedMinutes: number;
   reason: string;
   diffText?: string;
@@ -94,6 +131,7 @@ export interface AnalysisOptions {
   includeUntracked?: boolean;
   includeDiffText?: boolean;
   maxBlastRadiusDepth?: number;
+  config?: DifforderConfig;
 }
 
 export interface AnalysisResult {
@@ -103,6 +141,7 @@ export interface AnalysisResult {
   totalFiles: number;
   reviewableFiles: number;
   generatedFiles: number;
+  ignoredFilesCount: number;
   totalAdditions: number;
   totalDeletions: number;
   estimatedMinutes: number;
@@ -112,6 +151,9 @@ export interface AnalysisResult {
   cycles: CycleGroup[];
   blastRadius: BlastRadiusEntry[];
   highImpactFiles: string[];
+  breakingExports: BreakingExportAlert[];
+  risks: RiskSignal[];
+  untestedChangedFiles: string[];
   alphabeticalInversions: number;
   remainingInversions: number;
 }

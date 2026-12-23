@@ -1,5 +1,7 @@
 import path from 'node:path';
+import { loadDifforderConfig, matchesAnyGlob } from './config.js';
 import {
+  createBaseRepoFileReader,
   createRepoFileReader,
   getChangedFilesFromGit,
   getRepoRoot,
@@ -18,10 +20,12 @@ import {
   isGeneratedFile,
   normalizePosixPath
 } from './layers.js';
+import { collectRiskSignals, detectBreakingExports } from './risks.js';
 import type {
   AnalysisOptions,
   AnalysisResult,
   ChangedFileInput,
+  DifforderConfig,
   OrderedStep,
   ReviewPhase
 } from './types.js';
@@ -66,6 +70,10 @@ function buildStepReason(
         step.untouchedDependentsCount === 1 ? 'file' : 'files'
       }`
     );
+  }
+
+  if (step.removedExports.length > 0) {
+    parts.push(`removed exports: ${step.removedExports.slice(0, 3).join(', ')}`);
   }
 
   return parts.join(' • ');
@@ -141,7 +149,6 @@ function groupStepsIntoPhases(steps: OrderedStep[]): ReviewPhase[] {
       continue;
     }
 
-    // Never jump backwards in phase order (preserves strict topological 1..N ordering)
     if (bucket.order <= current._order) {
       current.steps.push(step);
     } else {
@@ -169,7 +176,9 @@ export interface AnalyzeChangedFilesParams {
   changedFiles: ChangedFileInput[];
   allFiles: Set<string>;
   readFile: (relPath: string) => string | null;
+  readBaseFile?: (relPath: string) => string | null;
   maxBlastRadiusDepth?: number;
+  config?: DifforderConfig;
 }
 
 /**
@@ -182,14 +191,23 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
     changedFiles,
     allFiles,
     readFile,
-    maxBlastRadiusDepth = 2
+    readBaseFile
   } = params;
 
-  // Ensure every changed file is present in `allFiles` so newly added/untracked files resolve cleanly
+  const loadedConfig = params.config ?? loadDifforderConfig(readFile);
+  const maxBlastRadiusDepth =
+    params.maxBlastRadiusDepth ?? loadedConfig.blastDepth ?? 2;
+
   const effectiveAllFiles = new Set<string>(allFiles);
   const changedByPath = new Map<string, ChangedFileInput>();
+  let ignoredFilesCount = 0;
+
   for (const cf of changedFiles) {
     const norm = normalizePosixPath(cf.path);
+    if (matchesAnyGlob(norm, loadedConfig.ignore)) {
+      ignoredFilesCount++;
+      continue;
+    }
     const normalizedInput: ChangedFileInput = { ...cf, path: norm };
     changedByPath.set(norm, normalizedInput);
     if (cf.status !== 'D') {
@@ -199,12 +217,23 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
 
   const graph = buildDependencyGraph(repoRoot, effectiveAllFiles, readFile);
   const normalizedChangedList = Array.from(changedByPath.values());
-  const topo = computeTopologicalOrder(normalizedChangedList, graph);
+  const topo = computeTopologicalOrder(
+    normalizedChangedList,
+    graph,
+    loadedConfig.prioritize
+  );
 
   const changedSet = new Set(changedByPath.keys());
   const blastRadius = computeBlastRadius(changedSet, graph, maxBlastRadiusDepth);
 
-  // Build quick lookups for in-diff edges
+  const breakingScan = detectBreakingExports({
+    changedFiles: normalizedChangedList,
+    changedSet,
+    graph,
+    readHeadFile: readFile,
+    readBaseFile
+  });
+
   const dependsOnInDiffMap = new Map<string, string[]>();
   const dependedByInDiffMap = new Map<string, string[]>();
   for (const edge of topo.internalEdges) {
@@ -222,7 +251,7 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
     cycleById.set(c.id, c.files);
   }
 
-  const steps: OrderedStep[] = topo.orderedPaths.map((filePath, idx) => {
+  const stepsWithoutRisks: OrderedStep[] = topo.orderedPaths.map((filePath, idx) => {
     const input = changedByPath.get(filePath)!;
     const layer = classifyLayer(filePath);
     const generated = isGeneratedFile(filePath);
@@ -234,6 +263,7 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
     const cycleId = topo.fileToCycleId.get(filePath) ?? null;
     const dependsOnInDiff = (dependsOnInDiffMap.get(filePath) ?? []).sort();
     const dependedByInDiff = (dependedByInDiffMap.get(filePath) ?? []).sort();
+    const removedExports = breakingScan.removedByFile.get(filePath) ?? [];
     const estimatedMinutes = estimateReadingMinutes(
       input.additions,
       input.deletions,
@@ -253,10 +283,13 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
       layer,
       language: graph.languageMap.get(filePath) ?? null,
       cycleId,
+      topologicalDepth: topo.depthByFile.get(filePath) ?? 0,
       dependsOnInDiff,
       dependedByInDiff,
       untouchedDependentsCount,
       exportedSymbols: (graph.exportsMap.get(filePath) ?? []).slice(0, 8),
+      removedExports,
+      risks: [],
       estimatedMinutes,
       diffText: input.diffText
     };
@@ -266,6 +299,16 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
       reason: buildStepReason(baseStep, cycleId ? (cycleById.get(cycleId) ?? []) : [])
     };
   });
+
+  const { risks, risksByFile, untestedChangedFiles } = collectRiskSignals({
+    steps: stepsWithoutRisks,
+    breakingExports: breakingScan.alerts
+  });
+
+  const steps: OrderedStep[] = stepsWithoutRisks.map((step) => ({
+    ...step,
+    risks: risksByFile.get(step.path) ?? []
+  }));
 
   const alphabeticalOrder = [...changedSet].sort((a, b) => a.localeCompare(b));
   const alphabeticalInversions = countDependencyInversions(
@@ -291,7 +334,8 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
       (s) =>
         !s.generated &&
         (s.dependedByInDiff.length + s.untouchedDependentsCount >= 3 ||
-          s.untouchedDependentsCount >= 2)
+          s.untouchedDependentsCount >= 2 ||
+          breakingScan.alerts.some((a) => a.file === s.path))
     )
     .map((s) => s.path);
 
@@ -302,6 +346,7 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
     totalFiles: steps.length,
     reviewableFiles,
     generatedFiles,
+    ignoredFilesCount,
     totalAdditions,
     totalDeletions,
     estimatedMinutes,
@@ -311,6 +356,9 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
     cycles: topo.cycles,
     blastRadius,
     highImpactFiles,
+    breakingExports: breakingScan.alerts,
+    risks,
+    untestedChangedFiles,
     alphabeticalInversions,
     remainingInversions
   };
@@ -325,6 +373,7 @@ export function analyzeDiff(options: AnalysisOptions = {}): AnalysisResult {
   const trackedFiles = getTrackedFiles(repoRoot);
   const { files, refSpec } = getChangedFilesFromGit(repoRoot, options);
   const readFile = createRepoFileReader(repoRoot, options);
+  const readBaseFile = createBaseRepoFileReader(repoRoot, options);
 
   return analyzeChangedFiles({
     repoRoot,
@@ -332,6 +381,8 @@ export function analyzeDiff(options: AnalysisOptions = {}): AnalysisResult {
     changedFiles: files,
     allFiles: trackedFiles,
     readFile,
-    maxBlastRadiusDepth: options.maxBlastRadiusDepth
+    readBaseFile,
+    maxBlastRadiusDepth: options.maxBlastRadiusDepth,
+    config: options.config
   });
 }

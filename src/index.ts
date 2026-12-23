@@ -1,4 +1,5 @@
 export { analyzeChangedFiles, analyzeDiff } from './analyzer.js';
+export { loadDifforderConfig, matchGlob, matchesAnyGlob } from './config.js';
 export {
   STICKY_COMMENT_MARKER,
   formatHtml,
@@ -14,6 +15,8 @@ export type {
   TerminalFormatOptions
 } from './formatters/index.js';
 export {
+  createBaseRepoFileReader,
+  extractBaseGitRef,
   getChangedFilesFromGit,
   getRepoRoot,
   getTrackedFiles,
@@ -34,6 +37,7 @@ export {
   isGeneratedFile,
   normalizePosixPath
 } from './layers.js';
+export { collectRiskSignals, detectBreakingExports } from './risks.js';
 export {
   BUILTIN_RESOLVERS,
   csharpResolver,
@@ -52,10 +56,12 @@ export type {
   AnalysisResult,
   ArchitecturalLayer,
   BlastRadiusEntry,
+  BreakingExportAlert,
   ChangeStatus,
   ChangedFileInput,
   CycleGroup,
   DependencyEdge,
+  DifforderConfig,
   LanguageResolver,
   LayerMetadata,
   OrderedStep,
@@ -63,5 +69,8 @@ export type {
   ParsedImport,
   ResolverContext,
   ReviewPhase,
+  RiskKind,
+  RiskSeverity,
+  RiskSignal,
   TsConfigPaths
 } from './types.js';

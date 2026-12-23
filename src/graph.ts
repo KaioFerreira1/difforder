@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { matchesAnyGlob } from './config.js';
 import { classifyLayer, getLayerRank, normalizePosixPath } from './layers.js';
 import { extractCSharpNamespace } from './resolvers/csharp.js';
 import { getResolverForFile } from './resolvers/index.js';
@@ -369,6 +370,7 @@ export interface TopoSortOutput {
   orderedPaths: string[];
   cycles: CycleGroup[];
   fileToCycleId: Map<string, number>;
+  depthByFile: Map<string, number>;
   internalEdges: DependencyEdge[];
 }
 
@@ -377,11 +379,12 @@ export interface TopoSortOutput {
  * If file A imports file B, then B is guaranteed to appear before A (unless A and B
  * are mutually recursive in a strongly connected component).
  *
- * Ties among ready nodes are broken by architectural layer -> fan-in -> diff size -> path.
+ * Ties among ready nodes are broken by prioritize globs -> architectural layer -> fan-in -> diff size -> path.
  */
 export function computeTopologicalOrder(
   changedFiles: ChangedFileInput[],
-  graph: RepoDependencyGraph
+  graph: RepoDependencyGraph,
+  prioritizePatterns?: string[]
 ): TopoSortOutput {
   const fileMap = new Map<string, ChangedFileInput>();
   for (const f of changedFiles) {
@@ -462,12 +465,14 @@ export function computeTopologicalOrder(
 
   // Precompute metrics per file for tie-breaking
   const filePriorityKey = (p: string): {
+    pinned: number;
     layerRank: number;
     fanIn: number;
     churn: number;
     path: string;
   } => {
     const info = fileMap.get(p)!;
+    const pinned = matchesAnyGlob(p, prioritizePatterns) ? 0 : 1;
     const layerRank = getLayerRank(classifyLayer(p));
     const totalDependents = graph.dependentsMap.get(p)?.size ?? 0;
     const inDiffDependents = Array.from(graph.dependentsMap.get(p) ?? []).filter((d) =>
@@ -476,12 +481,13 @@ export function computeTopologicalOrder(
     // Weight in-diff dependents slightly more than untouched dependents
     const fanIn = inDiffDependents * 3 + totalDependents;
     const churn = info.additions + info.deletions;
-    return { layerRank, fanIn, churn, path: p };
+    return { pinned, layerRank, fanIn, churn, path: p };
   };
 
   const compareFile = (a: string, b: string): number => {
     const ka = filePriorityKey(a);
     const kb = filePriorityKey(b);
+    if (ka.pinned !== kb.pinned) return ka.pinned - kb.pinned;
     if (ka.layerRank !== kb.layerRank) return ka.layerRank - kb.layerRank;
     if (ka.fanIn !== kb.fanIn) return kb.fanIn - ka.fanIn;
     if (ka.churn !== kb.churn) return ka.churn - kb.churn;
@@ -489,22 +495,26 @@ export function computeTopologicalOrder(
   };
 
   const sccPriorityKey = (sccIdx: number): {
+    minPinned: number;
     minLayerRank: number;
     maxFanIn: number;
     totalChurn: number;
     firstPath: string;
   } => {
     const members = sccs[sccIdx]!;
+    let minPinned = 1;
     let minLayerRank = Number.POSITIVE_INFINITY;
     let maxFanIn = 0;
     let totalChurn = 0;
     for (const m of members) {
       const k = filePriorityKey(m);
+      if (k.pinned < minPinned) minPinned = k.pinned;
       if (k.layerRank < minLayerRank) minLayerRank = k.layerRank;
       if (k.fanIn > maxFanIn) maxFanIn = k.fanIn;
       totalChurn += k.churn;
     }
     return {
+      minPinned,
       minLayerRank,
       maxFanIn,
       totalChurn,
@@ -515,29 +525,41 @@ export function computeTopologicalOrder(
   const compareScc = (a: number, b: number): number => {
     const ka = sccPriorityKey(a);
     const kb = sccPriorityKey(b);
+    if (ka.minPinned !== kb.minPinned) return ka.minPinned - kb.minPinned;
     if (ka.minLayerRank !== kb.minLayerRank) return ka.minLayerRank - kb.minLayerRank;
     if (ka.maxFanIn !== kb.maxFanIn) return kb.maxFanIn - ka.maxFanIn;
     if (ka.totalChurn !== kb.totalChurn) return ka.totalChurn - kb.totalChurn;
     return ka.firstPath.localeCompare(kb.firstPath);
   };
 
-  // Priority-based Kahn's topological sort
+  // Priority-based Kahn's topological sort + longest prerequisite depth per SCC
   const ready: number[] = [];
+  const sccDepth = new Map<number, number>();
   for (let i = 0; i < sccs.length; i++) {
+    sccDepth.set(i, 0);
     if ((inDegree.get(i) ?? 0) === 0) {
       ready.push(i);
     }
   }
 
   const orderedPaths: string[] = [];
+  const depthByFile = new Map<string, number>();
 
   while (ready.length > 0) {
     ready.sort(compareScc);
     const current = ready.shift()!;
+    const currentDepth = sccDepth.get(current) ?? 0;
     const members = [...sccs[current]!].sort(compareFile);
-    orderedPaths.push(...members);
+    for (const m of members) {
+      orderedPaths.push(m);
+      depthByFile.set(m, currentDepth);
+    }
 
     for (const nextScc of sccNext.get(current) ?? []) {
+      const prevDepth = sccDepth.get(nextScc) ?? 0;
+      if (currentDepth + 1 > prevDepth) {
+        sccDepth.set(nextScc, currentDepth + 1);
+      }
       const deg = (inDegree.get(nextScc) ?? 1) - 1;
       inDegree.set(nextScc, deg);
       if (deg === 0) {
@@ -547,12 +569,17 @@ export function computeTopologicalOrder(
   }
 
   // Append generated/lockfiles at the end
-  orderedPaths.push(...generatedPaths);
+  const maxDepth = Math.max(0, ...Array.from(depthByFile.values()));
+  for (const gp of generatedPaths) {
+    orderedPaths.push(gp);
+    depthByFile.set(gp, maxDepth + 1);
+  }
 
   return {
     orderedPaths,
     cycles,
     fileToCycleId,
+    depthByFile,
     internalEdges
   };
 }

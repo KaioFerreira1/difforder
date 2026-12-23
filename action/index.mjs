@@ -5,12 +5,7 @@
 import { appendFileSync, existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
 
 // src/analyzer.ts
-import path10 from "node:path";
-
-// src/git.ts
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import path11 from "node:path";
 
 // src/layers.ts
 var LAYER_METADATA = {
@@ -158,7 +153,95 @@ function estimateReadingMinutes(additions, deletions, generated, binary) {
   return Math.round(raw * 2) / 2;
 }
 
+// src/config.ts
+function escapeRegexChar(ch) {
+  return /[.+^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
+}
+function matchGlob(filePath, pattern) {
+  const normFile = normalizePosixPath(filePath);
+  const normPat = normalizePosixPath(pattern);
+  let regexStr = "^";
+  let i = 0;
+  while (i < normPat.length) {
+    const ch = normPat[i];
+    if (ch === "*" && normPat[i + 1] === "*") {
+      if (normPat[i + 2] === "/") {
+        regexStr += "(?:.*/)?";
+        i += 3;
+      } else {
+        regexStr += ".*";
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === "*") {
+      regexStr += "[^/]*";
+      i++;
+      continue;
+    }
+    if (ch === "?") {
+      regexStr += "[^/]";
+      i++;
+      continue;
+    }
+    regexStr += escapeRegexChar(ch);
+    i++;
+  }
+  regexStr += "$";
+  return new RegExp(regexStr).test(normFile);
+}
+function matchesAnyGlob(filePath, patterns) {
+  if (!patterns || patterns.length === 0) return false;
+  return patterns.some((pat) => matchGlob(filePath, pat));
+}
+function sanitizeConfig(raw) {
+  if (!raw || typeof raw !== "object") return {};
+  const obj = raw;
+  const cfg = {};
+  if (Array.isArray(obj.ignore)) {
+    cfg.ignore = obj.ignore.filter((x) => typeof x === "string");
+  }
+  if (Array.isArray(obj.prioritize)) {
+    cfg.prioritize = obj.prioritize.filter((x) => typeof x === "string");
+  }
+  if (typeof obj.blastDepth === "number" && Number.isFinite(obj.blastDepth)) {
+    cfg.blastDepth = Math.max(0, Math.min(5, Math.floor(obj.blastDepth)));
+  }
+  if (typeof obj.failOnCycles === "boolean") {
+    cfg.failOnCycles = obj.failOnCycles;
+  }
+  if (typeof obj.failOnBreaking === "boolean") {
+    cfg.failOnBreaking = obj.failOnBreaking;
+  }
+  return cfg;
+}
+function loadDifforderConfig(readFile) {
+  const dotConfig = readFile(".difforder.json");
+  if (dotConfig) {
+    try {
+      return sanitizeConfig(JSON.parse(dotConfig));
+    } catch {
+      return {};
+    }
+  }
+  const pkgRaw = readFile("package.json");
+  if (pkgRaw) {
+    try {
+      const pkg = JSON.parse(pkgRaw);
+      if (pkg.difforder) {
+        return sanitizeConfig(pkg.difforder);
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
 // src/git.ts
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 function runGit(repoRoot, args) {
   return execFileSync("git", args, {
     cwd: repoRoot,
@@ -357,6 +440,46 @@ function extractTargetGitRef(ref) {
     return right || "HEAD";
   }
   return null;
+}
+function extractBaseGitRef(repoRoot, options = {}) {
+  if (options.staged || !options.ref) {
+    return hasCommits(repoRoot) ? "HEAD" : null;
+  }
+  const ref = options.ref;
+  if (ref.includes("...")) {
+    const [leftRaw, rightRaw] = ref.split("...");
+    const left = leftRaw?.trim() || "HEAD";
+    const right = rightRaw?.trim() || "HEAD";
+    try {
+      return runGit(repoRoot, ["merge-base", left, right]).trim();
+    } catch {
+      return left;
+    }
+  }
+  if (ref.includes("..")) {
+    const left = ref.split("..")[0]?.trim();
+    return left || "HEAD";
+  }
+  return ref;
+}
+function createBaseRepoFileReader(repoRoot, options = {}) {
+  const baseRef = extractBaseGitRef(repoRoot, options);
+  const cache = /* @__PURE__ */ new Map();
+  return (relPath) => {
+    if (!baseRef) return null;
+    const normalized = normalizePosixPath(relPath);
+    if (cache.has(normalized)) {
+      return cache.get(normalized);
+    }
+    let content = null;
+    try {
+      content = runGit(repoRoot, ["show", `${baseRef}:${normalized}`]);
+    } catch {
+      content = null;
+    }
+    cache.set(normalized, content);
+    return content;
+  };
 }
 function createRepoFileReader(repoRoot, options = {}) {
   const targetRef = options.staged ? ":0" : extractTargetGitRef(options.ref);
@@ -1702,7 +1825,7 @@ function findStronglyConnectedComponents(nodes, adjacency) {
   }
   return components;
 }
-function computeTopologicalOrder(changedFiles, graph) {
+function computeTopologicalOrder(changedFiles, graph, prioritizePatterns) {
   const fileMap = /* @__PURE__ */ new Map();
   for (const f of changedFiles) {
     fileMap.set(normalizePosixPath(f.path), f);
@@ -1767,6 +1890,7 @@ function computeTopologicalOrder(changedFiles, graph) {
   }
   const filePriorityKey = (p) => {
     const info = fileMap.get(p);
+    const pinned = matchesAnyGlob(p, prioritizePatterns) ? 0 : 1;
     const layerRank = getLayerRank(classifyLayer(p));
     const totalDependents = graph.dependentsMap.get(p)?.size ?? 0;
     const inDiffDependents = Array.from(graph.dependentsMap.get(p) ?? []).filter(
@@ -1774,11 +1898,12 @@ function computeTopologicalOrder(changedFiles, graph) {
     ).length;
     const fanIn = inDiffDependents * 3 + totalDependents;
     const churn = info.additions + info.deletions;
-    return { layerRank, fanIn, churn, path: p };
+    return { pinned, layerRank, fanIn, churn, path: p };
   };
   const compareFile = (a, b) => {
     const ka = filePriorityKey(a);
     const kb = filePriorityKey(b);
+    if (ka.pinned !== kb.pinned) return ka.pinned - kb.pinned;
     if (ka.layerRank !== kb.layerRank) return ka.layerRank - kb.layerRank;
     if (ka.fanIn !== kb.fanIn) return kb.fanIn - ka.fanIn;
     if (ka.churn !== kb.churn) return ka.churn - kb.churn;
@@ -1786,16 +1911,19 @@ function computeTopologicalOrder(changedFiles, graph) {
   };
   const sccPriorityKey = (sccIdx) => {
     const members = sccs[sccIdx];
+    let minPinned = 1;
     let minLayerRank = Number.POSITIVE_INFINITY;
     let maxFanIn = 0;
     let totalChurn = 0;
     for (const m of members) {
       const k = filePriorityKey(m);
+      if (k.pinned < minPinned) minPinned = k.pinned;
       if (k.layerRank < minLayerRank) minLayerRank = k.layerRank;
       if (k.fanIn > maxFanIn) maxFanIn = k.fanIn;
       totalChurn += k.churn;
     }
     return {
+      minPinned,
       minLayerRank,
       maxFanIn,
       totalChurn,
@@ -1805,24 +1933,36 @@ function computeTopologicalOrder(changedFiles, graph) {
   const compareScc = (a, b) => {
     const ka = sccPriorityKey(a);
     const kb = sccPriorityKey(b);
+    if (ka.minPinned !== kb.minPinned) return ka.minPinned - kb.minPinned;
     if (ka.minLayerRank !== kb.minLayerRank) return ka.minLayerRank - kb.minLayerRank;
     if (ka.maxFanIn !== kb.maxFanIn) return kb.maxFanIn - ka.maxFanIn;
     if (ka.totalChurn !== kb.totalChurn) return ka.totalChurn - kb.totalChurn;
     return ka.firstPath.localeCompare(kb.firstPath);
   };
   const ready = [];
+  const sccDepth = /* @__PURE__ */ new Map();
   for (let i = 0; i < sccs.length; i++) {
+    sccDepth.set(i, 0);
     if ((inDegree.get(i) ?? 0) === 0) {
       ready.push(i);
     }
   }
   const orderedPaths = [];
+  const depthByFile = /* @__PURE__ */ new Map();
   while (ready.length > 0) {
     ready.sort(compareScc);
     const current = ready.shift();
+    const currentDepth = sccDepth.get(current) ?? 0;
     const members = [...sccs[current]].sort(compareFile);
-    orderedPaths.push(...members);
+    for (const m of members) {
+      orderedPaths.push(m);
+      depthByFile.set(m, currentDepth);
+    }
     for (const nextScc of sccNext.get(current) ?? []) {
+      const prevDepth = sccDepth.get(nextScc) ?? 0;
+      if (currentDepth + 1 > prevDepth) {
+        sccDepth.set(nextScc, currentDepth + 1);
+      }
       const deg = (inDegree.get(nextScc) ?? 1) - 1;
       inDegree.set(nextScc, deg);
       if (deg === 0) {
@@ -1830,11 +1970,16 @@ function computeTopologicalOrder(changedFiles, graph) {
       }
     }
   }
-  orderedPaths.push(...generatedPaths);
+  const maxDepth = Math.max(0, ...Array.from(depthByFile.values()));
+  for (const gp of generatedPaths) {
+    orderedPaths.push(gp);
+    depthByFile.set(gp, maxDepth + 1);
+  }
   return {
     orderedPaths,
     cycles,
     fileToCycleId,
+    depthByFile,
     internalEdges
   };
 }
@@ -1910,13 +2055,168 @@ function computeBlastRadius(changedPaths, graph, maxDepth = 2) {
   return entries;
 }
 
+// src/risks.ts
+import path10 from "node:path";
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function findReferencedSymbols(source, symbols) {
+  const hits = [];
+  for (const sym of symbols) {
+    if (sym === "default") continue;
+    const re = new RegExp(`\\b${escapeRegExp(sym)}\\b`);
+    if (re.test(source)) {
+      hits.push(sym);
+    }
+  }
+  return hits;
+}
+function detectBreakingExports(params) {
+  const { changedFiles, changedSet, graph, readHeadFile, readBaseFile } = params;
+  const alerts = [];
+  const removedByFile = /* @__PURE__ */ new Map();
+  if (!readBaseFile) {
+    return { alerts, removedByFile };
+  }
+  for (const cf of changedFiles) {
+    if (cf.status !== "M" && cf.status !== "D" && cf.status !== "R") continue;
+    const baseLookupPath = cf.oldPath ?? cf.path;
+    const resolver = getResolverForFile(baseLookupPath);
+    if (!resolver) continue;
+    const baseContent = readBaseFile(baseLookupPath);
+    if (!baseContent) continue;
+    const baseExports = resolver.parse(baseContent, baseLookupPath).exports;
+    if (baseExports.length === 0) continue;
+    const headExports = cf.status === "D" ? [] : graph.exportsMap.get(cf.path) ?? [];
+    const headSet = new Set(headExports);
+    const removedExports = baseExports.filter((sym) => sym !== "default" && !headSet.has(sym));
+    if (removedExports.length === 0) continue;
+    removedByFile.set(cf.path, removedExports);
+    const dependents = Array.from(graph.dependentsMap.get(cf.path) ?? []).sort();
+    const referencedByUntouched = [];
+    const referencedByChanged = [];
+    for (const depFile of dependents) {
+      const depContent = readHeadFile(depFile);
+      if (!depContent) continue;
+      const refs = findReferencedSymbols(depContent, removedExports);
+      if (refs.length === 0) continue;
+      if (changedSet.has(depFile)) {
+        referencedByChanged.push({ file: depFile, symbols: refs });
+      } else {
+        referencedByUntouched.push({ file: depFile, symbols: refs });
+      }
+    }
+    if (referencedByUntouched.length > 0) {
+      alerts.push({
+        file: cf.path,
+        removedExports,
+        referencedByUntouched,
+        referencedByChanged
+      });
+    }
+  }
+  return { alerts, removedByFile };
+}
+function stemWithoutExt(filePath) {
+  const base = path10.posix.basename(filePath).toLowerCase();
+  return base.replace(/\.(test|spec)\.[a-z0-9]+$/i, "").replace(/\.[^.]+$/, "");
+}
+function collectRiskSignals(params) {
+  const { steps, breakingExports } = params;
+  const risks = [];
+  const risksByFile = /* @__PURE__ */ new Map();
+  const untestedChangedFiles = [];
+  const addRisk = (signal) => {
+    risks.push(signal);
+    const list = risksByFile.get(signal.file) ?? [];
+    list.push(signal);
+    risksByFile.set(signal.file, list);
+  };
+  for (const alert of breakingExports) {
+    const untouchedNames = alert.referencedByUntouched.map((u) => u.file);
+    const symbols = Array.from(
+      new Set(alert.referencedByUntouched.flatMap((u) => u.symbols))
+    );
+    addRisk({
+      kind: "breaking-export",
+      severity: "high",
+      file: alert.file,
+      message: `Removed export(s) [${symbols.join(", ")}] still referenced by ${untouchedNames.length} untouched file(s)`,
+      details: untouchedNames
+    });
+  }
+  const changedTestSteps = steps.filter((s) => s.layer === "test");
+  const testStems = new Set(changedTestSteps.map((s) => stemWithoutExt(s.path)));
+  const testImportedFiles = new Set(changedTestSteps.flatMap((s) => s.dependsOnInDiff));
+  for (const step of steps) {
+    if (step.generated) continue;
+    const lower = step.path.toLowerCase();
+    if (lower.startsWith(".github/workflows/")) {
+      addRisk({
+        kind: "workflow-change",
+        severity: "high",
+        file: step.path,
+        message: "CI/CD workflow modified \u2014 verify permissions and secrets handling"
+      });
+    }
+    if (/\.(sql|prisma)$/i.test(lower) || /(^|\/)migrations?\//i.test(lower)) {
+      addRisk({
+        kind: "migration-change",
+        severity: "high",
+        file: step.path,
+        message: "Database schema or migration modified \u2014 verify backwards compatibility and locks"
+      });
+    }
+    if (/^(package\.json|cargo\.toml|go\.mod|pyproject\.toml|composer\.json)$/i.test(
+      path10.posix.basename(lower)
+    )) {
+      addRisk({
+        kind: "dependency-change",
+        severity: "medium",
+        file: step.path,
+        message: "Package manifest changed \u2014 audit added/updated dependencies"
+      });
+    }
+    if (step.cycleId !== null) {
+      addRisk({
+        kind: "circular-dep",
+        severity: "medium",
+        file: step.path,
+        message: `Participates in circular dependency group #${step.cycleId}`
+      });
+    }
+    if (step.untouchedDependentsCount >= 3) {
+      addRisk({
+        kind: "high-blast-radius",
+        severity: "medium",
+        file: step.path,
+        message: `${step.untouchedDependentsCount} untouched files depend directly on this module`
+      });
+    }
+    if ((step.layer === "core" || step.layer === "service") && step.additions + step.deletions >= 15 && !testImportedFiles.has(step.path) && !testStems.has(stemWithoutExt(step.path))) {
+      untestedChangedFiles.push(step.path);
+      if (changedTestSteps.length === 0) {
+        addRisk({
+          kind: "no-test-changes",
+          severity: "low",
+          file: step.path,
+          message: "Core/service logic changed without test updates in this diff"
+        });
+      }
+    }
+  }
+  const sevRank = { high: 0, medium: 1, low: 2 };
+  risks.sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || a.file.localeCompare(b.file));
+  return { risks, risksByFile, untestedChangedFiles };
+}
+
 // src/analyzer.ts
 function buildStepReason(step, cycleFiles) {
   if (step.generated) {
     return "Generated artifact or lockfile \u2014 safe to skim last";
   }
   if (step.cycleId !== null && cycleFiles.length > 1) {
-    const others = cycleFiles.filter((f) => f !== step.path).map((f) => path10.posix.basename(f)).slice(0, 3);
+    const others = cycleFiles.filter((f) => f !== step.path).map((f) => path11.posix.basename(f)).slice(0, 3);
     return `Circular dependency group with ${others.join(", ")}`;
   }
   const parts = [];
@@ -1925,7 +2225,7 @@ function buildStepReason(step, cycleFiles) {
       `Foundation \u2014 imported by ${step.dependedByInDiff.length} changed ${step.dependedByInDiff.length === 1 ? "file" : "files"}`
     );
   } else if (step.dependsOnInDiff.length > 0) {
-    const depNames = step.dependsOnInDiff.slice(0, 2).map((p) => path10.posix.basename(p));
+    const depNames = step.dependsOnInDiff.slice(0, 2).map((p) => path11.posix.basename(p));
     const extra = step.dependsOnInDiff.length > 2 ? ` +${step.dependsOnInDiff.length - 2} more` : "";
     parts.push(`Builds on ${depNames.join(", ")}${extra}`);
   } else {
@@ -1935,6 +2235,9 @@ function buildStepReason(step, cycleFiles) {
     parts.push(
       `impacts ${step.untouchedDependentsCount} untouched ${step.untouchedDependentsCount === 1 ? "file" : "files"}`
     );
+  }
+  if (step.removedExports.length > 0) {
+    parts.push(`removed exports: ${step.removedExports.slice(0, 3).join(", ")}`);
   }
   return parts.join(" \u2022 ");
 }
@@ -2021,12 +2324,19 @@ function analyzeChangedFiles(params) {
     changedFiles,
     allFiles,
     readFile,
-    maxBlastRadiusDepth = 2
+    readBaseFile
   } = params;
+  const loadedConfig = params.config ?? loadDifforderConfig(readFile);
+  const maxBlastRadiusDepth = params.maxBlastRadiusDepth ?? loadedConfig.blastDepth ?? 2;
   const effectiveAllFiles = new Set(allFiles);
   const changedByPath = /* @__PURE__ */ new Map();
+  let ignoredFilesCount = 0;
   for (const cf of changedFiles) {
     const norm = normalizePosixPath(cf.path);
+    if (matchesAnyGlob(norm, loadedConfig.ignore)) {
+      ignoredFilesCount++;
+      continue;
+    }
     const normalizedInput = { ...cf, path: norm };
     changedByPath.set(norm, normalizedInput);
     if (cf.status !== "D") {
@@ -2035,9 +2345,20 @@ function analyzeChangedFiles(params) {
   }
   const graph = buildDependencyGraph(repoRoot, effectiveAllFiles, readFile);
   const normalizedChangedList = Array.from(changedByPath.values());
-  const topo = computeTopologicalOrder(normalizedChangedList, graph);
+  const topo = computeTopologicalOrder(
+    normalizedChangedList,
+    graph,
+    loadedConfig.prioritize
+  );
   const changedSet = new Set(changedByPath.keys());
   const blastRadius = computeBlastRadius(changedSet, graph, maxBlastRadiusDepth);
+  const breakingScan = detectBreakingExports({
+    changedFiles: normalizedChangedList,
+    changedSet,
+    graph,
+    readHeadFile: readFile,
+    readBaseFile
+  });
   const dependsOnInDiffMap = /* @__PURE__ */ new Map();
   const dependedByInDiffMap = /* @__PURE__ */ new Map();
   for (const edge of topo.internalEdges) {
@@ -2052,7 +2373,7 @@ function analyzeChangedFiles(params) {
   for (const c of topo.cycles) {
     cycleById.set(c.id, c.files);
   }
-  const steps = topo.orderedPaths.map((filePath, idx) => {
+  const stepsWithoutRisks = topo.orderedPaths.map((filePath, idx) => {
     const input = changedByPath.get(filePath);
     const layer = classifyLayer(filePath);
     const generated = isGeneratedFile(filePath);
@@ -2063,6 +2384,7 @@ function analyzeChangedFiles(params) {
     const cycleId = topo.fileToCycleId.get(filePath) ?? null;
     const dependsOnInDiff = (dependsOnInDiffMap.get(filePath) ?? []).sort();
     const dependedByInDiff = (dependedByInDiffMap.get(filePath) ?? []).sort();
+    const removedExports = breakingScan.removedByFile.get(filePath) ?? [];
     const estimatedMinutes2 = estimateReadingMinutes(
       input.additions,
       input.deletions,
@@ -2081,10 +2403,13 @@ function analyzeChangedFiles(params) {
       layer,
       language: graph.languageMap.get(filePath) ?? null,
       cycleId,
+      topologicalDepth: topo.depthByFile.get(filePath) ?? 0,
       dependsOnInDiff,
       dependedByInDiff,
       untouchedDependentsCount,
       exportedSymbols: (graph.exportsMap.get(filePath) ?? []).slice(0, 8),
+      removedExports,
+      risks: [],
       estimatedMinutes: estimatedMinutes2,
       diffText: input.diffText
     };
@@ -2093,6 +2418,14 @@ function analyzeChangedFiles(params) {
       reason: buildStepReason(baseStep, cycleId ? cycleById.get(cycleId) ?? [] : [])
     };
   });
+  const { risks, risksByFile, untestedChangedFiles } = collectRiskSignals({
+    steps: stepsWithoutRisks,
+    breakingExports: breakingScan.alerts
+  });
+  const steps = stepsWithoutRisks.map((step) => ({
+    ...step,
+    risks: risksByFile.get(step.path) ?? []
+  }));
   const alphabeticalOrder = [...changedSet].sort((a, b) => a.localeCompare(b));
   const alphabeticalInversions = countDependencyInversions(
     alphabeticalOrder,
@@ -2111,7 +2444,7 @@ function analyzeChangedFiles(params) {
     Math.round(steps.reduce((acc, s) => acc + s.estimatedMinutes, 0))
   );
   const highImpactFiles = steps.filter(
-    (s) => !s.generated && (s.dependedByInDiff.length + s.untouchedDependentsCount >= 3 || s.untouchedDependentsCount >= 2)
+    (s) => !s.generated && (s.dependedByInDiff.length + s.untouchedDependentsCount >= 3 || s.untouchedDependentsCount >= 2 || breakingScan.alerts.some((a) => a.file === s.path))
   ).map((s) => s.path);
   return {
     repoRoot,
@@ -2120,6 +2453,7 @@ function analyzeChangedFiles(params) {
     totalFiles: steps.length,
     reviewableFiles,
     generatedFiles,
+    ignoredFilesCount,
     totalAdditions,
     totalDeletions,
     estimatedMinutes,
@@ -2129,6 +2463,9 @@ function analyzeChangedFiles(params) {
     cycles: topo.cycles,
     blastRadius,
     highImpactFiles,
+    breakingExports: breakingScan.alerts,
+    risks,
+    untestedChangedFiles,
     alphabeticalInversions,
     remainingInversions
   };
@@ -2139,19 +2476,22 @@ function analyzeDiff(options = {}) {
   const trackedFiles = getTrackedFiles(repoRoot);
   const { files, refSpec } = getChangedFilesFromGit(repoRoot, options);
   const readFile = createRepoFileReader(repoRoot, options);
+  const readBaseFile = createBaseRepoFileReader(repoRoot, options);
   return analyzeChangedFiles({
     repoRoot,
     refSpec,
     changedFiles: files,
     allFiles: trackedFiles,
     readFile,
-    maxBlastRadiusDepth: options.maxBlastRadiusDepth
+    readBaseFile,
+    maxBlastRadiusDepth: options.maxBlastRadiusDepth,
+    config: options.config
   });
 }
 
 // src/formatters/markdown.ts
 import { createHash } from "node:crypto";
-import path11 from "node:path";
+import path12 from "node:path";
 var STICKY_COMMENT_MARKER = "<!-- difforder:sticky -->";
 function getGitHubDiffAnchor(filePath) {
   const digest = createHash("sha256").update(filePath, "utf8").digest("hex");
@@ -2180,7 +2520,7 @@ function buildMermaidDiagram(result, maxNodes) {
   lines.push("  classDef blast fill:#fff7ed,stroke:#ea580c,stroke-dasharray: 4 3,color:#7c2d12;");
   for (const step of shownSteps) {
     const id = idMap.get(step.path);
-    const label = escapeMermaidLabel(`${step.index}. ${path11.posix.basename(step.path)}`);
+    const label = escapeMermaidLabel(`${step.index}. ${path12.posix.basename(step.path)}`);
     lines.push(`  ${id}["${label}"]:::${step.layer}`);
   }
   let edgeCount = 0;
@@ -2195,7 +2535,7 @@ function buildMermaidDiagram(result, maxNodes) {
   const directBlast = result.blastRadius.filter((b) => b.distance === 1).slice(0, 5);
   directBlast.forEach((entry, idx) => {
     const bId = `B${idx + 1}`;
-    const label = escapeMermaidLabel(`untouched: ${path11.posix.basename(entry.path)}`);
+    const label = escapeMermaidLabel(`untouched: ${path12.posix.basename(entry.path)}`);
     lines.push(`  ${bId}["${label}"]:::blast`);
     for (const dep of entry.directDepsChanged) {
       const depId = idMap.get(dep);

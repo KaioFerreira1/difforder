@@ -249,6 +249,59 @@ export function extractTargetGitRef(ref?: string): string | null {
   return null;
 }
 
+export function extractBaseGitRef(
+  repoRoot: string,
+  options: AnalysisOptions = {}
+): string | null {
+  if (options.staged || !options.ref) {
+    return hasCommits(repoRoot) ? 'HEAD' : null;
+  }
+
+  const ref = options.ref;
+  if (ref.includes('...')) {
+    const [leftRaw, rightRaw] = ref.split('...');
+    const left = leftRaw?.trim() || 'HEAD';
+    const right = rightRaw?.trim() || 'HEAD';
+    try {
+      return runGit(repoRoot, ['merge-base', left, right]).trim();
+    } catch {
+      return left;
+    }
+  }
+
+  if (ref.includes('..')) {
+    const left = ref.split('..')[0]?.trim();
+    return left || 'HEAD';
+  }
+
+  return ref;
+}
+
+export function createBaseRepoFileReader(
+  repoRoot: string,
+  options: AnalysisOptions = {}
+): (relPath: string) => string | null {
+  const baseRef = extractBaseGitRef(repoRoot, options);
+  const cache = new Map<string, string | null>();
+
+  return (relPath: string): string | null => {
+    if (!baseRef) return null;
+    const normalized = normalizePosixPath(relPath);
+    if (cache.has(normalized)) {
+      return cache.get(normalized)!;
+    }
+
+    let content: string | null = null;
+    try {
+      content = runGit(repoRoot, ['show', `${baseRef}:${normalized}`]);
+    } catch {
+      content = null;
+    }
+    cache.set(normalized, content);
+    return content;
+  };
+}
+
 export function createRepoFileReader(
   repoRoot: string,
   options: AnalysisOptions = {}
