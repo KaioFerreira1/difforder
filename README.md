@@ -7,9 +7,14 @@ Review a Git diff in dependency order. If `CheckoutPanel.tsx` calls a service
 that imports `pricing.ts`, difforder puts the pricing change first. It also
 lists files outside the diff that depend on what changed.
 
-![Reviewing a change to money.ts in difforder](docs/review.png)
+![Dependency graph and unified diff for money.ts in the dark theme](docs/review.png)
 
-[See the same change in the light theme with a split diff](docs/review-light.png)
+<details>
+<summary>Light theme with a side-by-side diff</summary>
+
+![The same changes to money.ts with the old and new code side by side](docs/review-light.png)
+
+</details>
 
 ## Install
 
@@ -139,7 +144,12 @@ Run `difforder daemon start --no-open` to start a background session manually.
 
 ![Pinned and recent repositories in the project switcher](docs/projects.png)
 
-[See the project switcher in the light theme](docs/projects-light.png)
+<details>
+<summary>Project switcher in the light theme</summary>
+
+![Pinned and recent projects with Checkout API selected in the light theme](docs/projects-light.png)
+
+</details>
 
 Click the **folder with a plus** to open your system's folder picker.
 Select a folder to link it immediately. The **project name** opens the
@@ -176,13 +186,13 @@ arrow next to a setting removes the override.
 ![Appearance settings with theme previews and accent colors](docs/settings.png)
 
 - **Appearance** includes six themes, seven accents, three densities and
-  four motion levels. The [code preview](docs/fonts.png) responds to font,
-  size, weight, spacing and ligature changes. Eight Latin font families are
-  bundled with their [licenses](fonts). Segoe UI, Cascadia Code and Consolas
-  use local fonts where available.
-- **Accessibility** offers [high contrast](docs/contrast.png), stronger
-  focus rings, larger controls, alternate diff colors and patterned deletions
-  in monochrome. Reduced motion follows the system by default.
+  four motion levels. The preview updates as you change the code font,
+  size, weight, spacing and ligatures. Eight Latin font families come with
+  their [licenses](fonts). Segoe UI, Cascadia Code and Consolas use local
+  fonts where available.
+- **Accessibility** offers high contrast, stronger focus rings, larger
+  controls, alternate diff colors and patterned deletions in monochrome.
+  Reduced motion follows the system by default.
 - **Editor** controls line numbers, word highlights, indentation, whitespace
   and how many surrounding lines to keep when folding the available patch.
 - **Review** can advance after marking a file, skip reviewed files and
@@ -190,7 +200,28 @@ arrow next to a setting removes the override.
   connection highlighting and an optional minimap for large graphs.
 - **Keyboard** lets you reassign shortcuts. Press Esc to cancel recording.
   Browsers and window managers may reserve certain combinations. The
-  [command palette](docs/palette.png) and toolbar remain available.
+  command palette and toolbar remain available.
+
+<details>
+<summary>Code fonts and live preview</summary>
+
+![Sample TypeScript diff beside the font menu with JetBrains Mono selected](docs/fonts.png)
+
+</details>
+
+<details>
+<summary>High contrast and alternate diff colors</summary>
+
+![Accessibility settings with high contrast enabled and blue and orange diff colors selected](docs/contrast.png)
+
+</details>
+
+<details>
+<summary>Command palette and keyboard shortcuts</summary>
+
+![Searchable commands for changing themes, navigating files and marking files as reviewed](docs/palette.png)
+
+</details>
 
 Desktop preferences and shortcuts live in `~/.difforder/settings.json`.
 The desktop menu also opens this panel. **General** manages login, the
@@ -218,14 +249,29 @@ Offline reports store their own preferences in browser storage when available.
 
 ## Browser review
 
-Open the [comparison menu](docs/ranges.png) beside the project name.
-Search by branch, range, short commit hash or subject. Picking a commit
+Open the **comparison menu** beside the project name. Search by branch,
+range, short commit hash or subject. Picking a commit
 compares it with `HEAD`. For another comparison, choose **Custom range…**
 and enter a Git range or pick a local branch. Use the arrow keys to move,
 Enter to select and Esc to close the menu.
 
-The [sort menu](docs/sort.png) in the review queue switches between
-dependency order and alphabetical file paths. It also works offline.
+<details>
+<summary>Comparison menu with branches and recent commits</summary>
+
+![Branch diff selected with working tree, staged changes and recent commits available](docs/ranges.png)
+
+</details>
+
+Use the **sort menu** in the review queue to switch between dependency
+order and alphabetical file paths. It also works offline.
+
+<details>
+<summary>Review queue sort options</summary>
+
+![Sort menu with dependency order selected and alphabetical order available](docs/sort.png)
+
+</details>
+
 Click a file in the queue or graph to open its patch.
 **Dependencies** lists the files it imports and the files that import it.
 **Impact** adds direct consumers outside the diff to the graph. **Risks**
