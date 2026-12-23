@@ -9,23 +9,8 @@ import { formatHtml } from './formatters/html.js';
 import { getRepoRoot } from './git.js';
 import type { AnalysisResult } from './types.js';
 
-export interface DiscoveredRepo {
-  path: string;
-  name: string;
-  branch: string;
-  dirtyCount: number;
-}
-
-export interface RepoRefsInfo {
-  dirtyCount: number;
-  repo: string;
-  name: string;
-  currentBranch: string;
-  defaultBranch: string | null;
-  branches: string[];
-  recentCommits: Array<{ sha: string; subject: string }>;
-  presets: Array<{ id: string; label: string; ref?: string; staged?: boolean }>;
-}
+import type { DiscoveredRepo, RepoRefsInfo } from './review-types.js';
+export type { DiscoveredRepo, RepoRefsInfo } from './review-types.js';
 
 export interface UiServerOptions {
   initialRepo?: string;

@@ -1,0 +1,40 @@
+import type { AnalysisResult, OrderedStep, ReviewPhase } from './types.js';
+
+export interface DiscoveredRepo {
+  path: string;
+  name: string;
+  branch: string;
+  dirtyCount: number;
+}
+
+export interface RepoRefsInfo {
+  dirtyCount: number;
+  repo: string;
+  name: string;
+  currentBranch: string;
+  defaultBranch: string | null;
+  branches: string[];
+  recentCommits: Array<{ sha: string; subject: string }>;
+  presets: Array<{ id: string; label: string; ref?: string; staged?: boolean }>;
+}
+
+export interface LiveSettings {
+  token: string;
+  initialRepo: string | null;
+  defaultScanRoot: string;
+}
+
+export interface HtmlFormatOptions {
+  liveServer?: LiveSettings;
+}
+
+export interface ReviewData {
+  name: string;
+  reviewKey: string;
+  result: Omit<AnalysisResult, 'repoRoot' | 'steps' | 'phases'> & {
+    steps: (OrderedStep & { reviewId: string })[];
+    phases: (Omit<ReviewPhase, 'steps'> & { stepPaths: string[] })[];
+  };
+  markdown: string;
+  live?: LiveSettings;
+}

@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import type { OrderedStep } from '../../types.js';
-import type { ReviewData } from '../html.js';
+import type { ReviewData } from '../../review-types.js';
 import type { renderPatch, parseDiffLines } from './diff.js';
 import type { icon } from './icons.js';
 import type { connect } from './live.js';

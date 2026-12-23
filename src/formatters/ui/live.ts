@@ -1,5 +1,4 @@
-import type { LiveSettings, ReviewData } from '../html.js';
-import type { RepoRefsInfo, DiscoveredRepo } from '../../server.js';
+import type { LiveSettings, ReviewData, RepoRefsInfo, DiscoveredRepo } from '../../review-types.js';
 
 export interface LiveHandlers {
   update: (data: ReviewData) => void;

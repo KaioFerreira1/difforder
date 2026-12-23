@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import type { AnalysisResult, OrderedStep, ReviewPhase } from '../types.js';
+import type { AnalysisResult } from '../types.js';
+import type { HtmlFormatOptions, ReviewData } from '../review-types.js';
 import { formatMarkdown } from './markdown.js';
 import { shell } from './ui/shell.js';
 import { styles } from './ui/styles.js';
@@ -10,26 +11,7 @@ import { parseDiffLines, renderPatch } from './ui/diff.js';
 import { connect } from './ui/live.js';
 import { drawMap } from './ui/map.js';
 
-export interface LiveSettings {
-  token: string;
-  initialRepo: string | null;
-  defaultScanRoot: string;
-}
-
-export interface HtmlFormatOptions {
-  liveServer?: LiveSettings;
-}
-
-export interface ReviewData {
-  name: string;
-  reviewKey: string;
-  result: Omit<AnalysisResult, 'repoRoot' | 'steps' | 'phases'> & {
-    steps: (OrderedStep & { reviewId: string })[];
-    phases: (Omit<ReviewPhase, 'steps'> & { stepPaths: string[] })[];
-  };
-  markdown: string;
-  live?: LiveSettings;
-}
+export type { HtmlFormatOptions, LiveSettings, ReviewData } from '../review-types.js';
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 

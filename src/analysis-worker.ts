@@ -1,7 +1,7 @@
 import { parentPort, Worker, workerData } from 'node:worker_threads';
 import { analyzeDiff } from './analyzer.js';
 import { reviewData } from './formatters/html.js';
-import type { ReviewData } from './formatters/html.js';
+import type { ReviewData } from './review-types.js';
 import type { AnalysisOptions } from './types.js';
 
 interface Reply {
