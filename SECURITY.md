@@ -13,6 +13,21 @@
   installed filters. Generated HTML contains source patches and should be
   treated as private code. The browser stores theme, layout and review fingerprints.
 
+## Desktop installation
+
+- The remote installers fetch the project's `main` branch. Inspect the script
+  first, or run it from a checkout you have reviewed. Setup uses the current
+  user's profile and creates a login item on Windows and macOS by default.
+- The managed application lives in `~/.difforder/desktop`. Keep projects and
+  personal files outside this directory. Setup replaces it during updates
+  and removes it on uninstall.
+- Release checks contact GitHub only when you run `difforder update` or
+  `difforder update --check`. Updates compare the download with the size and
+  SHA-256 digest reported by GitHub. This check relies on the GitHub account
+  and release workflow being trustworthy.
+- `difforder startup off` disables the next automatic start. Run
+  `difforder daemon stop` to close the current listener.
+
 ## Reporting a vulnerability
 
 Please use GitHub Security Advisories (**Security -> Advisories -> Report a vulnerability**) instead of opening a public issue.

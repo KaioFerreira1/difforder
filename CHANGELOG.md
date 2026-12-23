@@ -11,6 +11,9 @@
   dependency map, file filters, focus mode, keyboard shortcuts, light and
   dark themes, and a checklist that tracks changes to each patch.
 - Browser tests for the live server and standalone reports.
+- Per-user Windows and macOS installation with optional startup at login.
+- `difforder help`, `doctor`, `restart`, `startup`, `update` and `uninstall`.
+- Verified GitHub release downloads and recovery after failed updates.
 
 ### Changed
 
@@ -27,6 +30,8 @@
 - The analyzer follows stale imports after a deletion or rename. JavaScript
   and TypeScript checks use import bindings, including aliases, to avoid
   counting comments as references.
+- Concurrent launches share a background server. Restart waits for the
+  previous listener to release its port.
 - Zero impact depth returns an empty list. Equally short paths retain all
   triggering files.
 - Both diff layouts preserve increment and decrement statements, line numbers

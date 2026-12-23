@@ -17,6 +17,12 @@ Run `npx playwright-core install chromium --only-shell` once, then `npm run test
 to check the live server and static HTML in Chromium. You can also set
 `CHROMIUM_PATH` to an existing Chromium executable.
 
+Run `npm run test:install` to exercise setup in an isolated home directory.
+It tests port fallback, startup settings, CLI help, concurrent launches,
+a simulated GitHub release, rollback after a failed start and removal.
+The macOS CI job checks the plist with `plutil` and uses the login agent
+when a GUI session is available.
+
 Run `npm run bench` to measure two Git comparisons for each repository size
 from 200 to 10,000 files. Each run includes patches for 40 changed files and
 checks the dependency order. Compare timings on the same machine.
@@ -31,7 +37,21 @@ checks the dependency order. Compare timings on the same machine.
 - `src/formatters/ui/` shared browser components for live and offline review
 - `src/server.ts` and `src/analysis-worker.ts` local API and analysis worker
 - `src/cli.ts`, `src/tui.ts`, `src/action.ts` CLI, interactive review TUI, GitHub Action
+- `src/desktop.ts` and `src/update.ts` desktop commands and release checks
+- `scripts/install.mjs` and `scripts/login.mjs` setup, rollback and user login items
 - `tests/` Vitest unit and temporary-repo integration tests
+
+## Desktop releases
+
+Run `npm run package:desktop` to build `difforder-desktop.tar.gz`. It contains
+the compiled CLI, installer scripts, package metadata and license. Test the
+archive in a separate profile before publishing.
+
+Use a stable tag matching the version in `package.json`, such as `v1.2.3`.
+The release workflow checks the version and attaches the archive to the
+GitHub release. The updater looks for that filename and the
+[asset digest](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
+It ignores unpublished commits and never installs an older version.
 
 ## Adding a language resolver
 

@@ -11,12 +11,74 @@ lists files outside the diff that depend on what changed.
 
 [See the same change in the light theme with a split diff](docs/review-light.png)
 
-## Get started
+## Install
 
-The CLI needs Git and Node.js 18.18 or later. Analysis runs locally with no
-runtime packages. To try a published version in a Git repository, run
-`npx difforder ui`. To use the features in this checkout, build from source
-with Node.js 22.12+ (22.x) or 24.x.
+Use Git and Node.js with npm. For a source install, use Node.js 22.12+ (22.x)
+or 24.x. The built CLI needs Node.js 18.18 or later. Run the installer as
+your regular user. Review [install.ps1](install.ps1) or [install.sh](install.sh)
+before running a remote script.
+
+**Windows PowerShell**
+
+```powershell
+irm https://raw.githubusercontent.com/KaioFerreira1/difforder/main/install.ps1 | iex
+```
+
+**macOS**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KaioFerreira1/difforder/main/install.sh | sh
+```
+
+From an existing checkout or an extracted desktop release, run
+`.\install.ps1` on Windows or `sh install.sh` on macOS. The local installers use
+the files next to them. The remote commands fetch the current `main` branch.
+
+The installer starts the review server in the background and opens your browser.
+You can close the terminal. On Windows, look for **difforder** in the Start menu.
+At your next login the server starts without opening a tab. It listens on
+`127.0.0.1` and tries port `4173` first. Run `difforder daemon status` for the
+actual URL if that port was busy.
+
+| Task | Command |
+| --- | --- |
+| See commands and examples | `difforder help` |
+| Get help with one command | `difforder help update` |
+| Open the browser or start a stopped server | `difforder daemon open` |
+| Check Node, Git, npm, the command, login and server | `difforder doctor` |
+| Restart with saved settings | `difforder restart` |
+| Stop this session | `difforder daemon stop` |
+| Disable or enable startup at the next login | `difforder startup off` or `difforder startup on` |
+| Compare installed and stable versions | `difforder update --check` |
+| Install a newer stable release | `difforder update` |
+| Remove the managed installation and login item | `difforder uninstall` |
+
+### Settings and updates
+
+The Windows installer creates per-user Start menu and Startup shortcuts.
+On macOS it writes a [LaunchAgent](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html).
+When the npm prefix is shared, macOS uses `~/.local/bin` and can add a
+marked PATH entry to your shell profile. Open a new terminal to pick it up.
+Linux supports `sh install.sh` and manual background sessions.
+
+| Installer option | Windows | macOS |
+| --- | --- | --- |
+| Keep the browser closed | `-NoOpen` | `--no-open` |
+| Skip automatic startup | `-NoStartup` | `--no-startup` |
+| Set the preferred port | `-Port 4310` | `--port 4310` |
+| Choose the initial folder | `-ScanRoot "$HOME\code"` | `--scan-root "$HOME/code"` |
+| Show installation status | `-Status` | `--status` |
+| Remove the installation | `-Uninstall` | `--uninstall` |
+
+Updates use the [latest stable GitHub release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release).
+The updater checks the package size, SHA-256 digest and version before switching.
+It preserves the port, folder, login preference and stopped or running state. If the
+replacement fails to start, setup attempts to restore the previous version.
+A previous checkout under `~/.difforder/app` is left in place.
+
+### Run from source
+
+For a single foreground session, run these commands from the checkout.
 
 ```sh
 npm ci
@@ -34,8 +96,9 @@ report and prints its path. The example changes ten files and removes
 
 ## Daily use
 
-Install the CLI with `npm install -g difforder` or run `npm link` from a
-built checkout. The examples below assume the `difforder` command is on your PATH.
+The desktop installer provides the `difforder` command. For CLI-only use,
+you can also install a published version with `npm install -g difforder`.
+Manage that installation through npm.
 
 ```sh
 difforder                            # Tracked changes against HEAD
@@ -51,12 +114,8 @@ difforder ui --cwd ../my-project     # Open the browser for a specific project
 The terminal review uses `j` and `k` to move, Enter to open a patch, `x` to
 mark a file reviewed, `b` to toggle affected files and `q` to quit.
 
-For a background session, use `difforder daemon start`. You can reopen it
-with `difforder daemon open`, check it with `difforder daemon status` and
-stop it with `difforder daemon stop`. The optional [PowerShell](install.ps1)
-and [shell](install.sh) installers clone the project under `~/.difforder/app`,
-build it, link the command and start the background session. Review the
-installer before running it.
+Run `difforder daemon start --no-open` to start a background session manually.
+`difforder daemon open` reuses it.
 
 ## Browser review
 
