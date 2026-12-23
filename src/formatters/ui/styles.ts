@@ -117,12 +117,14 @@ aside { background:var(--surface); border-right:1px solid var(--line) }
 .status-R { color:var(--purple) }
 .impact-dot { width:5px; height:5px; border-radius:50%; background:var(--orange) }
 #scrim,#closeQueue,#queueBtn { display:none }
-.map { height:clamp(208px,29vh,350px); flex-shrink:0; border-bottom:1px solid var(--border); background:var(--bg) }
+.map { container:graph / inline-size; height:clamp(208px,29vh,350px); flex-shrink:0; border-bottom:1px solid var(--border); background:var(--bg) }
 .graph-head { flex-shrink:0; height:44px; padding:0 20px; gap:16px; background:var(--surface); border-bottom:1px solid var(--line) }
-#toggleGraphBtn { color:var(--muted); padding:5px 3px; gap:9px }
+#toggleGraphBtn { min-width:0; color:var(--muted); padding:5px 3px; gap:9px }
+#toggleGraphBtn h2 { overflow:hidden; text-overflow:ellipsis }
 #graphArrow { display:flex }
 #inv span { gap:6px; font-size:11.5px; color:var(--muted) }
 #inv b { color:var(--accent); font:600 12px var(--mono) }
+@container graph (max-width:660px) { #inv { display:none } }
 .graph-tools { margin-left:auto; gap:3px; font-size:11.5px; color:var(--muted) }
 .graph-tools .tool { height:26px; width:26px }
 .graph-tools #fit { width:44px; height:25px; font:11.5px var(--mono) }
@@ -291,7 +293,7 @@ dialog p { color:var(--muted); margin:10px 0 16px }
   .progress { font-size:11px }
   .graph-head { height:39px; padding:0 10px; gap:7px }
   .graph-head h2 { font-size:12px }
-  #inv,.graph-tools .divider,#showImpact span,#filename .numbers,#filename .tool,.primary kbd,.filepath span,.primary .icon,#tabs small { display:none }
+  .graph-tools .divider,#showImpact span,#filename .numbers,#filename .tool,.primary kbd,.filepath span,.primary .icon,#tabs small { display:none }
   #fileHead,.bar { padding:0 8px; gap:3px }
   #fileHead { min-height:48px }
   #filename { gap:5px; flex:1 }

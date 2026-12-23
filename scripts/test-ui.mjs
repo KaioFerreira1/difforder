@@ -184,12 +184,24 @@ try {
     }
     for (const width of [1280, 1024, 821, 768, 390, 360, 320]) {
       await page.setViewportSize({ width, height: 800 });
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth ||
-        ['.appbar', '#fileHead', '.bar', '.graph-head'].some((s) => {
-          const el = document.querySelector(s);
-          return el.scrollWidth > el.clientWidth + 1;
-        }));
-      assert.equal(overflow, false, 'toolbar overflow at ' + width);
+      const overflow = await page.evaluate(async () => {
+        const problems = [];
+        const style = document.body.style;
+        const original = style.fontFamily;
+        await document.fonts.load('600 14px Inter');
+        for (const family of [original, 'Inter']) {
+          style.fontFamily = family;
+          const label = family || 'system';
+          if (document.documentElement.scrollWidth > innerWidth) problems.push(label + ' document');
+          for (const selector of ['.appbar', '#fileHead', '.bar', '.graph-head']) {
+            const el = document.querySelector(selector);
+            if (el.scrollWidth > el.clientWidth + 1) problems.push(label + ' ' + selector);
+          }
+        }
+        style.fontFamily = original;
+        return problems;
+      });
+      assert.deepEqual(overflow, [], 'toolbar overflow at ' + width);
       if (url === server.url) {
         await page.click('#refSelect');
         await checkMenu(page, '#refSelectMenu');
