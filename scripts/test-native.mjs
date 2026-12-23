@@ -58,12 +58,34 @@ try {
   console.log(install());
   await checkDesktop();
   const before = state();
+  const html = await (await fetch(before.url)).text();
+  const payload = JSON.parse(html.match(/<script id="difforder-data"[^>]*>([\s\S]+?)<\/script>/)[1]);
+  assert.equal(payload.live.managed, true);
+  assert.ok(html.includes('font/woff2;base64,'));
+  const settings = async (params) => {
+    const response = await fetch(before.url + '/api/settings', {
+      method:'POST', headers:{ 'X-Difforder-Token': payload.live.token, 'Content-Type':'application/json' },
+      body:JSON.stringify(params)
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  await settings({ op:'save', changes: { 'appearance.theme':'midnight', 'graph.direction':'vertical' } });
+  assert.match((await settings({ op:'doctor' })).text, /\[ok\] Bundled runtime/);
+  assert.equal(typeof (await settings({ op:'logs' })).text,'string');
+  if (win) {
+    await settings({ op:'startup', enabled:false });
+    assert.match(cli('doctor'), /Start at login: off/);
+    await settings({ op:'startup', enabled:true });
+  }
   cli('restart');
   assert.notEqual(state().pid, before.pid);
   await checkDesktop();
   console.log('Bundled server and restart passed.');
   console.log(install());
   await checkDesktop();
+  assert.match(cli('settings','list'), /appearance.theme = midnight/);
+  assert.match(cli('settings','list'), /graph.direction = vertical/);
   const config = JSON.parse(readFileSync(join(app, 'installation.json'), 'utf8'));
   console.log(cli('uninstall', '--yes'));
   assert.equal(existsSync(join(home, '.difforder', 'runtimes', config.engine)), false);

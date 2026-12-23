@@ -1,4 +1,5 @@
 name: CI
+          node scripts/test-settings.mjs
 
 on:
   push:
