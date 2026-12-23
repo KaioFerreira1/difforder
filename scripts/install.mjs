@@ -124,6 +124,7 @@ function prepare(work, config) {
     'scripts/install.mjs', 'scripts/windows-path.ps1', 'scripts/windows-uninstall.ps1', 'scripts/windows-shortcuts.ps1']) {
     copyFileSync(join(source, file), join(next, file));
   }
+  if (existsSync(join(source, 'fonts'))) cpSync(join(source, 'fonts'), join(next, 'dist', 'fonts'), { recursive: true });
   if (hasBundle(source)) prepareBundle(source, next, config);
   const { name, version, type, bin, license, main, exports } = pkg;
   writeFileSync(join(next, 'package.json'), JSON.stringify({ name, version, type, bin, license, main, exports, private: true }));
