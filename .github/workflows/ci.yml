@@ -31,6 +31,12 @@ jobs:
       - run: npm test
       - run: npm run build
 
+      - name: Check local UI and standalone HTML in Chromium
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: |
+          npx playwright-core install --with-deps chromium --only-shell
+          node scripts/test-ui.mjs
+
       - name: Verify CLI binary smoke test
         run: node dist/bin.js --version && node dist/bin.js --help > /dev/null
         shell: bash

@@ -2,7 +2,7 @@
 
 ## Local setup
 
-Requires Node.js >= 18.18 and Git.
+Use Node.js 22.12+ (22.x) or 24.x and Git for development. The built CLI supports Node 18.18+.
 
 ```bash
 git clone https://github.com/KaioFerreira1/difforder.git
@@ -12,6 +12,10 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+Run `npx playwright-core install chromium --only-shell` once, then `npm run test:ui`
+to check the live server and static HTML in Chromium. You can also set
+`CHROMIUM_PATH` to an existing Chromium executable.
 
 ## Layout
 
