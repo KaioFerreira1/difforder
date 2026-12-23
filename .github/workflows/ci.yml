@@ -16,12 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [20, 22, 24]
-        exclude:
-          - os: macos-latest
-            node: 20
-          - os: windows-latest
-            node: 20
+        node: [22, 24]
 
     steps:
       - uses: actions/checkout@v4
@@ -43,3 +38,23 @@ jobs:
       - name: Verify action bundle is up to date
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: git diff --exit-code action/index.mjs
+
+  runtime:
+    # Vitest requires a newer Node than the dependency-free published CLI.
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ['18.18.0', '20']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm run build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node dist/bin.js --version && node dist/bin.js HEAD~1..HEAD --format json > /dev/null
