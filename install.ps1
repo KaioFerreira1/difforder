@@ -15,13 +15,13 @@ param(
     [Parameter(ParameterSetName = 'Install')][switch]$NoOpen,
     [Parameter(ParameterSetName = 'Install')][switch]$NoStartup,
     [Parameter(ParameterSetName = 'Install')][ValidateRange(0, 65535)][int]$Port,
-    [Parameter(ParameterSetName = 'Install')][ValidateNotNullOrEmpty()][string]$ScanRoot,
+    [Parameter(ParameterSetName = 'Install')][string]$ScanRoot,
     [Parameter(Mandatory, ParameterSetName = 'Status')][switch]$Status,
     [Parameter(Mandatory, ParameterSetName = 'Uninstall')][switch]$Uninstall
 )
 
 & {
-    param($requestedPort)
+    param($requestedPort, $hasScanRoot)
     $ErrorActionPreference = 'Stop'
     $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $node) { throw 'Install Node.js with npm from https://nodejs.org and try again.' }
@@ -34,7 +34,8 @@ param(
     if ($NoOpen) { $options += '--no-open' }
     if ($NoStartup) { $options += '--no-startup' }
     if ($null -ne $requestedPort) { $options += @('--port', [string]$requestedPort) }
-    if ($ScanRoot) {
+    if ($hasScanRoot) {
+        if ([string]::IsNullOrWhiteSpace($ScanRoot)) { throw 'Specify a directory after -ScanRoot.' }
         $folder = Get-Item -LiteralPath $ScanRoot
         if (-not $folder.PSIsContainer) { throw "Expected a directory at $ScanRoot" }
         $options += @('--scan-root', $folder.FullName)
@@ -67,4 +68,4 @@ param(
             }
         }
     }
-} $PSBoundParameters['Port']
+} $PSBoundParameters['Port'] ($PSBoundParameters.ContainsKey('ScanRoot'))

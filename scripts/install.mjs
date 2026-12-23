@@ -8,7 +8,7 @@ import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'no
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { loginManager } from './login.mjs';
+import { loginManager, macCliPath } from './login.mjs';
 
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
@@ -158,7 +158,9 @@ async function doctor(config) {
     ['Git', () => execFileSync('git', ['--version'], output).trim()],
     ['npm', () => npm(['--version'], root, null, true).trim()],
     ['CLI', () => {
-      if (linkedApp(config.prefix) !== app) throw new Error('Run the installer to restore the command.');
+      if (linkedApp(config.prefix) !== app || !existsSync(join(binDir(config.prefix), windows ? 'difforder.cmd' : 'difforder'))) {
+        throw new Error('Run the installer to restore the command.');
+      }
       return cli(app);
     }],
     ['Start at login', () => {
@@ -218,6 +220,11 @@ async function setup(options) {
       return console.log(`Start at login: ${options.startup}. Your current session is unchanged.`);
     }
 
+    try {
+      npm(['--version'], root, null, true);
+    } catch {
+      throw new Error('npm is missing or unavailable. Install Node.js with npm and try again.');
+    }
     const prefix = previous?.prefix ?? userPrefix();
     const priorLink = linkedApp(prefix);
     if (options.uninstall) {
@@ -225,11 +232,16 @@ async function setup(options) {
       await (await runtime(app)).stopDaemon();
       login.apply(null);
       if (priorLink === app) linkCommand(prefix, null);
+      if (mac && prefix === join(home, '.local')) macCliPath(home, '', true);
       if (settings()) rmSync(app, { recursive: true });
       return console.log('difforder uninstalled. Your repositories and previous checkout are untouched.');
     }
 
-    execFileSync('git', ['--version'], output);
+    try {
+      execFileSync('git', ['--version'], output);
+    } catch {
+      throw new Error('Install Git from https://git-scm.com and try again.');
+    }
     const port = options.port ?? String(previous?.port ?? 4173);
     if (!/^\d+$/.test(port) || Number(port) > 65535) throw new Error('Use a port from 0 through 65535.');
     if (options['scan-root'] && !statSync(scanRoot).isDirectory()) throw new Error('Expected a directory for --scan-root.');
@@ -237,6 +249,7 @@ async function setup(options) {
       owner: 'difforder-desktop', prefix, port: Number(port), scanRoot,
       startup: options.upgrade ? previous.startup : (mac || windows) && !options['no-startup']
     };
+    if (!insideHome(prefix)) throw new Error('Set the npm prefix to a directory under your home folder.');
     const work = mkdtempSync(join(root, 'setup-'));
     const backup = join(work, 'previous');
     let complete = false;
@@ -281,7 +294,16 @@ async function setup(options) {
       complete = true;
       showStatus(config, state);
       if (!process.env.PATH?.split(delimiter).some((p) => resolve(p) === binDir(prefix))) {
-        console.log(`Add ${binDir(prefix)} to PATH to use the difforder command.`);
+        let profile;
+        if (mac && prefix === join(home, '.local')) {
+          try {
+            profile = macCliPath(home, process.env.SHELL ?? '/bin/zsh');
+          } catch (err) {
+            console.warn(`Could not update the shell profile: ${err.message}`);
+          }
+        }
+        console.log(profile ? `Added ~/.local/bin to ~/${profile}. Open a new terminal to use difforder.`
+          : `Add ${binDir(prefix)} to PATH to use the difforder command.`);
       }
       console.log('Use "difforder daemon open" for the browser or "difforder help" for all commands.');
     } finally {
