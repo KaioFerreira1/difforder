@@ -72,16 +72,21 @@ describe('formatters', () => {
     expect(md).toContain('Blast Radius: 1 untouched file depends');
   });
 
-  it('formats self-contained HTML safely escaping script-closing payloads', () => {
+  it('formats self-contained HTML safely escaping script-closing payloads and emitting valid JS', () => {
     const result = createSampleResult();
     const html = formatHtml(result);
 
     expect(html).toContain('<!DOCTYPE html>');
     expect(html).toContain('Topological Order');
-    expect(html).toContain('Alphabetical (Before)');
+    expect(html).toContain('Alphabetical (A→Z)');
     // Must escape `</script>` inside embedded JSON data so it cannot break out of script tag
     expect(html).not.toContain('</script><img');
     expect(html).toContain('\\u003c/script\\u003e');
+
+    // Verify embedded client JS parses cleanly with zero syntax errors
+    const scriptMatch = /<script>\s*([\s\S]*?)<\/script>\s*<\/body>/m.exec(html);
+    expect(scriptMatch).not.toBeNull();
+    expect(() => new Function(scriptMatch![1]!)).not.toThrow();
   });
 
   it('formats valid JSON and Git orderfile', () => {
