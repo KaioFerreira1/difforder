@@ -40,6 +40,15 @@ function createSampleResult() {
 }
 
 describe('formatters', () => {
+  it('keeps unusual filenames on one line and drops invalid link targets', () => {
+    const result = createSampleResult();
+    result.steps[0]!.path = 'src/a`b\nnotes.ts';
+    const md = formatMarkdown(result, { prUrl: 'not a URL' });
+    expect(md).toContain('`` src/a`b\\x0anotes.ts ``');
+    expect(md).not.toContain('not a URL');
+    expect(md).not.toContain('\nnotes.ts');
+  });
+
   it('formats terminal output cleanly without ANSI codes when color=false', () => {
     const result = createSampleResult();
     const out = formatTerminal(result, { color: false });

@@ -1704,13 +1704,13 @@ function parseNameStatusZ(raw) {
       i++;
       continue;
     }
-    const code = token[0];
-    if (code === "R" || code === "C") {
+    const code2 = token[0];
+    if (code2 === "R" || code2 === "C") {
       const oldPath = parts[i + 1];
       const newPath = parts[i + 2];
       if (newPath) {
         result.set(normalizePosixPath(newPath), {
-          status: code,
+          status: code2,
           oldPath: oldPath ? normalizePosixPath(oldPath) : void 0
         });
       }
@@ -1718,7 +1718,7 @@ function parseNameStatusZ(raw) {
     } else {
       const filePath = parts[i + 1];
       if (filePath) {
-        result.set(normalizePosixPath(filePath), { status: code });
+        result.set(normalizePosixPath(filePath), { status: code2 });
       }
       i += 2;
     }
@@ -2994,8 +2994,21 @@ function getGitHubDiffAnchor(filePath) {
   const digest = createHash("sha256").update(filePath, "utf8").digest("hex");
   return `diff-${digest}`;
 }
+function singleLine(value) {
+  return value.replace(/[\x00-\x1f\x7f]/g, (char) => "\\x" + char.charCodeAt(0).toString(16).padStart(2, "0"));
+}
+function code(value) {
+  const clean2 = singleLine(value).replace(/\|/g, "\\|");
+  if (!clean2.includes("`")) return "`" + clean2 + "`";
+  const longest = clean2.match(/`+/g).reduce((max, run) => Math.max(max, run.length), 0);
+  const fence = "`".repeat(longest + 1);
+  return fence + " " + clean2 + " " + fence;
+}
+function prose(value) {
+  return singleLine(value).replace(/([\\`*_<>\[\]|])/g, "\\$1");
+}
 function escapeMermaidLabel(text) {
-  return text.replace(/"/g, "'").replace(/[<>]/g, "");
+  return singleLine(text).replace(/"/g, "'").replace(/[<>`]/g, "");
 }
 function buildMermaidDiagram(result, maxNodes) {
   const reviewableSteps = result.steps.filter((s) => !s.generated);
@@ -3042,21 +3055,15 @@ function buildMermaidDiagram(result, maxNodes) {
       }
     }
   });
-  if (edgeCount === 0 && shownSteps.length > 1) {
-    for (let i = 0; i < shownSteps.length - 1; i++) {
-      lines.push(`  N${i + 1} -.-> N${i + 2}`);
-    }
-  }
+  if (edgeCount === 0) return null;
   lines.push("```");
   return lines.join("\n");
 }
 function formatFileLink(filePath, prUrl) {
-  if (!prUrl) {
-    return `\`${filePath}\``;
-  }
+  if (!prUrl || !/^https?:\/\/[^\s()<>]+$/i.test(prUrl)) return code(filePath);
   const cleanUrl = prUrl.replace(/\/+$/, "");
   const anchor = getGitHubDiffAnchor(filePath);
-  return `[\`${filePath}\`](${cleanUrl}/files#${anchor})`;
+  return `[${code(filePath)}](${cleanUrl}/files#${anchor})`;
 }
 function formatMarkdown(result, options = {}) {
   const {
@@ -3091,9 +3098,9 @@ function formatMarkdown(result, options = {}) {
       `> **Potential Breaking Export Removal:** ${result.breakingExports.length} changed ${result.breakingExports.length === 1 ? "file removed an export" : "files removed exports"} still referenced by untouched files:`
     );
     for (const alert of result.breakingExports) {
-      const syms = alert.removedExports.map((s) => `\`${s}\``).join(", ");
-      const targets = alert.referencedByUntouched.map((u) => `\`${u.file}\``).join(", ");
-      lines.push(`> - \`${alert.file}\` removed ${syms} \u2192 still referenced in ${targets}`);
+      const syms = alert.removedExports.map(code).join(", ");
+      const targets = alert.referencedByUntouched.map((u) => code(u.file)).join(", ");
+      lines.push(`> - ${code(alert.file)} removed ${syms} \u2192 still referenced in ${targets}`);
     }
     lines.push("");
   }
@@ -3129,7 +3136,7 @@ function formatMarkdown(result, options = {}) {
       if (step.cycleId !== null) badges.push(`\`cycle #${step.cycleId}\``);
       const badgeStr = badges.length > 0 ? ` ${badges.join(" ")}` : "";
       lines.push(
-        `- [ ] **${step.index}.** ${link} ${layer} ${stats}${badgeStr} \u2014 ${step.reason}`
+        `- [ ] **${step.index}.** ${link} ${layer} ${stats}${badgeStr} \u2014 ${prose(step.reason)}`
       );
     }
     lines.push("");
@@ -3144,8 +3151,8 @@ function formatMarkdown(result, options = {}) {
     lines.push("| :--- | :---: | :--- |");
     for (const entry of result.blastRadius.slice(0, maxBlastRadius)) {
       const dist = entry.distance === 1 ? "Direct (1-hop)" : `${entry.distance}-hop`;
-      const deps = entry.directDepsChanged.map((d) => `\`${d}\``).join(", ");
-      lines.push(`| \`${entry.path}\` | ${dist} | ${deps} |`);
+      const deps = entry.directDepsChanged.map(code).join(", ");
+      lines.push(`| ${code(entry.path)} | ${dist} | ${deps} |`);
     }
     if (result.blastRadius.length > maxBlastRadius) {
       lines.push(
@@ -3166,7 +3173,7 @@ function formatMarkdown(result, options = {}) {
     );
     lines.push("");
     for (const risk of notableRisks.slice(0, 12)) {
-      lines.push(`- **${risk.severity.toUpperCase()}** \`${risk.file}\` \u2014 ${risk.message}`);
+      lines.push(`- **${risk.severity.toUpperCase()}** ${code(risk.file)} \u2014 ${prose(risk.message)}`);
     }
     lines.push("");
     lines.push("</details>");

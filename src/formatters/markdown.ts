@@ -22,8 +22,24 @@ export function getGitHubDiffAnchor(filePath: string): string {
   return `diff-${digest}`;
 }
 
+function singleLine(value: string): string {
+  return value.replace(/[\x00-\x1f\x7f]/g, (char) => '\\x' + char.charCodeAt(0).toString(16).padStart(2, '0'));
+}
+
+function code(value: string): string {
+  const clean = singleLine(value).replace(/\|/g, '\\|');
+  if (!clean.includes('`')) return '`' + clean + '`';
+  const longest = clean.match(/`+/g)!.reduce((max, run) => Math.max(max, run.length), 0);
+  const fence = '`'.repeat(longest + 1);
+  return fence + ' ' + clean + ' ' + fence;
+}
+
+function prose(value: string): string {
+  return singleLine(value).replace(/([\\`*_<>\[\]|])/g, '\\$1');
+}
+
 function escapeMermaidLabel(text: string): string {
-  return text.replace(/"/g, "'").replace(/[<>]/g, '');
+  return singleLine(text).replace(/"/g, "'").replace(/[<>`]/g, '');
 }
 
 function buildMermaidDiagram(
@@ -84,24 +100,17 @@ function buildMermaidDiagram(
     }
   });
 
-  if (edgeCount === 0 && shownSteps.length > 1) {
-    // Show linear suggested flow if files are independent
-    for (let i = 0; i < shownSteps.length - 1; i++) {
-      lines.push(`  N${i + 1} -.-> N${i + 2}`);
-    }
-  }
+  if (edgeCount === 0) return null;
 
   lines.push('```');
   return lines.join('\n');
 }
 
 function formatFileLink(filePath: string, prUrl?: string): string {
-  if (!prUrl) {
-    return `\`${filePath}\``;
-  }
+  if (!prUrl || !/^https?:\/\/[^\s()<>]+$/i.test(prUrl)) return code(filePath);
   const cleanUrl = prUrl.replace(/\/+$/, '');
   const anchor = getGitHubDiffAnchor(filePath);
-  return `[\`${filePath}\`](${cleanUrl}/files#${anchor})`;
+  return `[${code(filePath)}](${cleanUrl}/files#${anchor})`;
 }
 
 export function formatMarkdown(
@@ -152,9 +161,9 @@ export function formatMarkdown(
       } still referenced by untouched files:`
     );
     for (const alert of result.breakingExports) {
-      const syms = alert.removedExports.map((s) => `\`${s}\``).join(', ');
-      const targets = alert.referencedByUntouched.map((u) => `\`${u.file}\``).join(', ');
-      lines.push(`> - \`${alert.file}\` removed ${syms} → still referenced in ${targets}`);
+      const syms = alert.removedExports.map(code).join(', ');
+      const targets = alert.referencedByUntouched.map((u) => code(u.file)).join(', ');
+      lines.push(`> - ${code(alert.file)} removed ${syms} → still referenced in ${targets}`);
     }
     lines.push('');
   }
@@ -200,7 +209,7 @@ export function formatMarkdown(
       const badgeStr = badges.length > 0 ? ` ${badges.join(' ')}` : '';
 
       lines.push(
-        `- [ ] **${step.index}.** ${link} ${layer} ${stats}${badgeStr} — ${step.reason}`
+        `- [ ] **${step.index}.** ${link} ${layer} ${stats}${badgeStr} — ${prose(step.reason)}`
       );
     }
     lines.push('');
@@ -218,8 +227,8 @@ export function formatMarkdown(
     lines.push('| :--- | :---: | :--- |');
     for (const entry of result.blastRadius.slice(0, maxBlastRadius)) {
       const dist = entry.distance === 1 ? 'Direct (1-hop)' : `${entry.distance}-hop`;
-      const deps = entry.directDepsChanged.map((d) => `\`${d}\``).join(', ');
-      lines.push(`| \`${entry.path}\` | ${dist} | ${deps} |`);
+      const deps = entry.directDepsChanged.map(code).join(', ');
+      lines.push(`| ${code(entry.path)} | ${dist} | ${deps} |`);
     }
     if (result.blastRadius.length > maxBlastRadius) {
       lines.push(
@@ -241,7 +250,7 @@ export function formatMarkdown(
     );
     lines.push('');
     for (const risk of notableRisks.slice(0, 12)) {
-      lines.push(`- **${risk.severity.toUpperCase()}** \`${risk.file}\` — ${risk.message}`);
+      lines.push(`- **${risk.severity.toUpperCase()}** ${code(risk.file)} — ${prose(risk.message)}`);
     }
     lines.push('');
     lines.push('</details>');
