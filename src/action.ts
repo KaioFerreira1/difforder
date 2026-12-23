@@ -123,7 +123,8 @@ async function main(): Promise<void> {
   const baseRefOverride = getInput('base-ref');
   const includeMermaid = getBoolInput('include-mermaid', true);
   const maxBlastRadius = Number.parseInt(getInput('max-blast-radius', '15'), 10) || 15;
-  const blastDepth = Number.parseInt(getInput('blast-depth', '2'), 10) || 2;
+  const depth = Number.parseInt(getInput('blast-depth', '2'), 10);
+  const blastDepth = Number.isFinite(depth) ? Math.max(0, Math.min(5, depth)) : 2;
   const failOnCycles = getBoolInput('fail-on-cycles', false);
   const failOnBreaking = getBoolInput('fail-on-breaking', false);
   const commentMode = (getInput('comment-mode', 'sticky') || 'sticky').toLowerCase();

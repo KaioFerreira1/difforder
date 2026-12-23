@@ -1,11 +1,9 @@
 import path from 'node:path';
 import { loadDifforderConfig, matchesAnyGlob } from './config.js';
 import {
-  createBaseRepoFileReader,
-  createRepoFileReader,
+  getAnalysisSnapshot,
   getChangedFilesFromGit,
-  getRepoRoot,
-  getTrackedFiles
+  getRepoRoot
 } from './git.js';
 import {
   buildDependencyGraph,
@@ -212,11 +210,44 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
     changedByPath.set(norm, normalizedInput);
     if (cf.status !== 'D') {
       effectiveAllFiles.add(norm);
-    }
+    } else effectiveAllFiles.delete(norm);
+    if (cf.status === 'R' && cf.oldPath) effectiveAllFiles.delete(cf.oldPath);
   }
 
   const graph = buildDependencyGraph(repoRoot, effectiveAllFiles, readFile);
   const normalizedChangedList = Array.from(changedByPath.values());
+  // A deleted module cannot resolve in the new tree. Reconstruct the old
+  // namespace only for moves/deletions and retain unresolved imports from
+  // untouched consumers. A replacement module at the same specifier wins.
+  if (readBaseFile && normalizedChangedList.some((file) => file.status === 'D' || file.status === 'R')) {
+    const previousFiles = new Set(effectiveAllFiles);
+    const oldNames = new Map<string, string>();
+    const basePaths = new Set<string>();
+    for (const change of changedFiles) {
+      if (['A', 'R', 'C'].includes(change.status)) previousFiles.delete(change.path);
+      if (change.status === 'A' || change.status === 'C') continue;
+      const old = change.oldPath ?? change.path;
+      basePaths.add(old);
+      previousFiles.add(old);
+      if (change.status === 'D' || change.status === 'R') oldNames.set(old, change.path);
+    }
+    const previous = buildDependencyGraph(repoRoot, previousFiles,
+      (file) => basePaths.has(file) ? readBaseFile(file) : readFile(file));
+    for (const [old, current] of oldNames) {
+      if (!changedByPath.has(current)) continue;
+      for (const consumer of previous.dependentsMap.get(old) ?? []) {
+        if (basePaths.has(consumer) || !effectiveAllFiles.has(consumer)) continue;
+        const imports = graph.importsMap.get(consumer) ?? [];
+        const lost = previous.importsMap.get(consumer)?.find((edge) => edge.to === old);
+        if (!lost || imports.some((edge) => edge.specifier === lost.specifier)) continue;
+        imports.push({ ...lost, to: current, formerPath: old });
+        graph.importsMap.set(consumer, imports);
+        const consumers = graph.dependentsMap.get(current) ?? new Set<string>();
+        consumers.add(consumer);
+        graph.dependentsMap.set(current, consumers);
+      }
+    }
+  }
   const topo = computeTopologicalOrder(
     normalizedChangedList,
     graph,
@@ -368,21 +399,23 @@ export function analyzeChangedFiles(params: AnalyzeChangedFilesParams): Analysis
  * Analyzes a Git repository diff and returns a dependency-ordered review guide.
  */
 export function analyzeDiff(options: AnalysisOptions = {}): AnalysisResult {
+  return analyzeWithConfig(options).result;
+}
+
+export function analyzeWithConfig(options: AnalysisOptions = {}) {
   const cwd = options.cwd ?? process.cwd();
   const repoRoot = getRepoRoot(cwd);
-  const trackedFiles = getTrackedFiles(repoRoot);
   const { files, refSpec } = getChangedFilesFromGit(repoRoot, options);
-  const readFile = createRepoFileReader(repoRoot, options);
-  const readBaseFile = createBaseRepoFileReader(repoRoot, options);
+  const snapshot = getAnalysisSnapshot(repoRoot, options, files);
+  const config = options.config ?? loadDifforderConfig(snapshot.readFile);
 
-  return analyzeChangedFiles({
+  const result = analyzeChangedFiles({
     repoRoot,
     refSpec,
     changedFiles: files,
-    allFiles: trackedFiles,
-    readFile,
-    readBaseFile,
+    ...snapshot,
     maxBlastRadiusDepth: options.maxBlastRadiusDepth,
-    config: options.config
+    config
   });
+  return { result, config };
 }

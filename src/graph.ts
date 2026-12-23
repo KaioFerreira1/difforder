@@ -522,23 +522,48 @@ export function computeTopologicalOrder(
     };
   };
 
+  // Priorities depend only on the input graph. Compute them once, then keep
+  // ready components in a binary min-heap even for wide independent diffs.
+  const priorities = sccs.map((_, index) => sccPriorityKey(index));
   const compareScc = (a: number, b: number): number => {
-    const ka = sccPriorityKey(a);
-    const kb = sccPriorityKey(b);
-    if (ka.minPinned !== kb.minPinned) return ka.minPinned - kb.minPinned;
-    if (ka.minLayerRank !== kb.minLayerRank) return ka.minLayerRank - kb.minLayerRank;
-    if (ka.maxFanIn !== kb.maxFanIn) return kb.maxFanIn - ka.maxFanIn;
-    if (ka.totalChurn !== kb.totalChurn) return ka.totalChurn - kb.totalChurn;
-    return ka.firstPath.localeCompare(kb.firstPath);
+    const ka = priorities[a]!;
+    const kb = priorities[b]!;
+    return ka.minPinned - kb.minPinned || ka.minLayerRank - kb.minLayerRank ||
+      kb.maxFanIn - ka.maxFanIn || kb.totalChurn - ka.totalChurn ||
+      ka.firstPath.localeCompare(kb.firstPath);
   };
-
-  // Priority-based Kahn's topological sort + longest prerequisite depth per SCC
   const ready: number[] = [];
+  function enqueue(id: number): void {
+    let i = ready.length;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (compareScc(ready[parent]!, id) <= 0) break;
+      ready[i] = ready[parent]!;
+      i = parent;
+    }
+    ready[i] = id;
+  }
+
+  function dequeue(): number {
+    const first = ready[0]!;
+    const last = ready.pop()!;
+    if (!ready.length) return first;
+    let i = 0;
+    while (2 * i + 1 < ready.length) {
+      let child = 2 * i + 1;
+      if (child + 1 < ready.length && compareScc(ready[child + 1]!, ready[child]!) < 0) child++;
+      if (compareScc(last, ready[child]!) <= 0) break;
+      ready[i] = ready[child]!;
+      i = child;
+    }
+    ready[i] = last;
+    return first;
+  }
   const sccDepth = new Map<number, number>();
   for (let i = 0; i < sccs.length; i++) {
     sccDepth.set(i, 0);
     if ((inDegree.get(i) ?? 0) === 0) {
-      ready.push(i);
+      enqueue(i);
     }
   }
 
@@ -546,8 +571,7 @@ export function computeTopologicalOrder(
   const depthByFile = new Map<string, number>();
 
   while (ready.length > 0) {
-    ready.sort(compareScc);
-    const current = ready.shift()!;
+    const current = dequeue();
     const currentDepth = sccDepth.get(current) ?? 0;
     const members = [...sccs[current]!].sort(compareFile);
     for (const m of members) {
@@ -563,7 +587,7 @@ export function computeTopologicalOrder(
       const deg = (inDegree.get(nextScc) ?? 1) - 1;
       inDegree.set(nextScc, deg);
       if (deg === 0) {
-        ready.push(nextScc);
+        enqueue(nextScc);
       }
     }
   }
@@ -616,45 +640,28 @@ export function computeBlastRadius(
   graph: RepoDependencyGraph,
   maxDepth = 2
 ): BlastRadiusEntry[] {
+  if (maxDepth <= 0) return [];
   const visitedDistance = new Map<string, number>();
   const directTriggers = new Map<string, Set<string>>();
-  const queue: Array<{ file: string; distance: number; rootChanged: string }> = [];
-
-  for (const changed of changedPaths) {
-    const directDeps = graph.dependentsMap.get(changed);
-    if (!directDeps) continue;
-    for (const dep of directDeps) {
-      if (changedPaths.has(dep)) continue;
-      let triggers = directTriggers.get(dep);
-      if (!triggers) {
-        triggers = new Set<string>();
-        directTriggers.set(dep, triggers);
-      }
-      triggers.add(changed);
-      if (!visitedDistance.has(dep)) {
-        visitedDistance.set(dep, 1);
-        queue.push({ file: dep, distance: 1, rootChanged: changed });
-      }
-    }
-  }
-
-  let head = 0;
-  while (head < queue.length) {
-    const { file, distance, rootChanged } = queue[head++]!;
-    if (distance >= maxDepth) continue;
-
-    const nextDeps = graph.dependentsMap.get(file);
-    if (!nextDeps) continue;
-    for (const next of nextDeps) {
-      if (changedPaths.has(next)) continue;
-      if (!visitedDistance.has(next)) {
-        visitedDistance.set(next, distance + 1);
-        const triggers = directTriggers.get(next) ?? new Set<string>();
-        triggers.add(rootChanged);
-        directTriggers.set(next, triggers);
-        queue.push({ file: next, distance: distance + 1, rootChanged });
+  let frontier = [...changedPaths];
+  // Finish each level before propagating it so diamonds preserve every
+  // equally short cause, independent of input order.
+  for (let distance = 1; distance <= maxDepth && frontier.length; distance++) {
+    const next: string[] = [];
+    for (const file of frontier) {
+      const roots = directTriggers.get(file) ?? [file];
+      for (const dep of graph.dependentsMap.get(file) ?? []) {
+        if (changedPaths.has(dep) || (visitedDistance.get(dep) ?? distance) < distance) continue;
+        if (!visitedDistance.has(dep)) {
+          visitedDistance.set(dep, distance);
+          directTriggers.set(dep, new Set());
+          next.push(dep);
+        }
+        const triggers = directTriggers.get(dep)!;
+        for (const root of roots) triggers.add(root);
       }
     }
+    frontier = next;
   }
 
   const entries: BlastRadiusEntry[] = [];

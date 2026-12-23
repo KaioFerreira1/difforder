@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { normalizePosixPath } from './layers.js';
+import { getResolverForFile } from './resolvers/index.js';
 import type { AnalysisOptions, ChangeStatus, ChangedFileInput } from './types.js';
 
 function runGit(repoRoot: string, args: string[]): string {
@@ -81,7 +82,8 @@ function buildDiffBaseArgs(repoRoot: string, options: AnalysisOptions): {
   if (hasCommits(repoRoot)) {
     return { args: ['HEAD'], refSpec: 'working-tree vs HEAD' };
   }
-  return { args: [], refSpec: 'working-tree' };
+  // A new repository can already have files in the index.
+  return { args: ['--cached'], refSpec: 'working-tree' };
 }
 
 function parseNameStatusZ(raw: string): Map<string, { status: ChangeStatus; oldPath?: string }> {
@@ -168,21 +170,29 @@ export function getChangedFilesFromGit(
 ): { files: ChangedFileInput[]; refSpec: string } {
   const { args, refSpec } = buildDiffBaseArgs(repoRoot, options);
 
-  const nameStatusRaw = runGit(repoRoot, ['diff', '--name-status', '-z', '--find-renames', ...args]);
-  const numstatRaw = runGit(repoRoot, ['diff', '--numstat', '-z', '--find-renames', ...args]);
+  const common = ['--no-ext-diff', '--no-textconv', '--find-renames', ...args, '--'];
+  const nameStatusRaw = runGit(repoRoot, ['diff', '--name-status', '-z', ...common]);
+  const numstatRaw = runGit(repoRoot, ['diff', '--numstat', '-z', ...common]);
 
   const statusMap = parseNameStatusZ(nameStatusRaw);
   const numstatMap = parseNumstatZ(numstatRaw);
 
   const files: ChangedFileInput[] = [];
   const seen = new Set<string>();
+  // All three outputs follow Git's diff order. Never parse the (potentially quoted)
+  // filenames in patch headers. Fall back to literal paths if counts differ.
+  const patches = options.includeDiffText && statusMap.size
+    ? runGit(repoRoot, ['diff', '--patch', '--no-color', ...common]).split(/(?=^diff --git )/m)
+    : [];
 
   for (const [filePath, info] of statusMap.entries()) {
     seen.add(filePath);
     const stat = numstatMap.get(filePath) ?? { additions: 0, deletions: 0, binary: false };
     let diffText: string | undefined;
     if (options.includeDiffText) {
-      diffText = getFileDiffText(repoRoot, filePath, args);
+      diffText = patches.length === statusMap.size
+        ? patches[files.length]
+        : getFileDiffText(repoRoot, filePath, args, info.oldPath);
     }
     files.push({
       path: filePath,
@@ -200,17 +210,17 @@ export function getChangedFilesFromGit(
     for (const relPath of getUntrackedFiles(repoRoot)) {
       if (seen.has(relPath)) continue;
       seen.add(relPath);
-      const abs = path.join(repoRoot, relPath);
       let additions = 0;
       let binary = false;
       let diffText: string | undefined;
 
       try {
-        const buf = readFileSync(abs);
+        const buf = readLocalFile(repoRoot, relPath);
+        if (!buf) continue;
         binary = buf.includes(0);
         if (!binary) {
           const text = buf.toString('utf8');
-          const lines = text.length === 0 ? [] : text.split(/\r?\n/);
+          const lines = text.length === 0 ? [] : text.replace(/\r?\n$/, '').split(/\r?\n/);
           additions = lines.length;
           if (options.includeDiffText) {
             diffText = [
@@ -244,10 +254,12 @@ export function getChangedFilesFromGit(
 export function getFileDiffText(
   repoRoot: string,
   filePath: string,
-  baseArgs: string[]
+  baseArgs: string[],
+  oldPath?: string
 ): string {
   try {
-    return runGit(repoRoot, ['diff', '--no-color', '--find-renames', ...baseArgs, '--', filePath]);
+    return runGit(repoRoot, ['--literal-pathspecs', 'diff', '--no-color', '--no-textconv',
+      '--no-ext-diff', '--find-renames', ...baseArgs, '--', ...(oldPath ? [oldPath] : []), filePath]);
   } catch {
     return '';
   }
@@ -257,11 +269,11 @@ export function extractTargetGitRef(ref?: string): string | null {
   if (!ref) return null;
   if (ref.includes('...')) {
     const right = ref.split('...')[1]?.trim();
-    return right || 'HEAD';
+    return validateGitRef(right || 'HEAD');
   }
   if (ref.includes('..')) {
     const right = ref.split('..')[1]?.trim();
-    return right || 'HEAD';
+    return validateGitRef(right || 'HEAD');
   }
   return null;
 }
@@ -294,80 +306,146 @@ export function extractBaseGitRef(
   return ref;
 }
 
-export function createBaseRepoFileReader(
-  repoRoot: string,
-  options: AnalysisOptions = {}
-): (relPath: string) => string | null {
-  const baseRef = extractBaseGitRef(repoRoot, options);
-  const cache = new Map<string, string | null>();
+type Reader = (file: string) => string | null;
 
-  return (relPath: string): string | null => {
-    if (!baseRef) return null;
-    const normalized = normalizePosixPath(relPath);
-    if (cache.has(normalized)) {
-      return cache.get(normalized)!;
-    }
+function readLocalFile(root: string, file: string): Buffer | null {
+  try {
+    const absolute = realpathSync(path.resolve(root, file));
+    const relative = path.relative(root, absolute);
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return null;
+    return readFileSync(absolute);
+  } catch {
+    return null;
+  }
+}
 
-    let content: string | null = null;
-    try {
-      content = runGit(repoRoot, ['show', `${baseRef}:${normalized}`]);
-    } catch {
-      content = null;
-    }
-    cache.set(normalized, content);
-    return content;
+function cachedReader(read: Reader): Reader {
+  const files = new Map<string, string | null>();
+  return (path) => {
+    const file = normalizePosixPath(path);
+    if (!files.has(file)) files.set(file, read(file));
+    return files.get(file)!;
   };
 }
 
-export function createRepoFileReader(
-  repoRoot: string,
-  options: AnalysisOptions = {}
-): (relPath: string) => string | null {
-  const targetRef = options.staged ? ':0' : extractTargetGitRef(options.ref);
-  const cache = new Map<string, string | null>();
-
-  return (relPath: string): string | null => {
-    const normalized = normalizePosixPath(relPath);
-    if (cache.has(normalized)) {
-      return cache.get(normalized)!;
+// Keep the public single-file readers usable independently of a full analysis.
+function objectReader(root: string, ref: string): Reader {
+  return cachedReader((file) => {
+    try {
+      return runGit(root, ['cat-file', 'blob', ref + ':' + file]);
+    } catch {
+      return null;
     }
+  });
+}
 
-    let content: string | null = null;
+export function createBaseRepoFileReader(root: string, options: AnalysisOptions = {}): Reader {
+  const base = extractBaseGitRef(root, options);
+  return base ? objectReader(root, base) : () => null;
+}
 
-    if (targetRef === ':0') {
-      try {
-        content = runGit(repoRoot, ['show', `:${normalized}`]);
-      } catch {
-        content = null;
-      }
-    } else if (targetRef) {
-      try {
-        content = runGit(repoRoot, ['show', `${targetRef}:${normalized}`]);
-      } catch {
-        content = null;
-      }
+export function createRepoFileReader(root: string, options: AnalysisOptions = {}): Reader {
+  const target = options.staged ? '' : extractTargetGitRef(options.ref);
+  if (target !== null) return objectReader(root, target);
+  return cachedReader((file) => {
+    const bytes = readLocalFile(root, file);
+    return bytes && !bytes.includes(0) ? bytes.toString('utf8') : null;
+  });
+}
+
+// Empty ref identifies the index. Use immutable object IDs, so paths with
+// whitespace (including line breaks) never enter the batch command stream.
+function listBlobs(root: string, ref: string): Map<string, string> {
+  const entries = runGit(root, ref
+    ? ['ls-tree', '-rz', '--full-tree', validateGitRef(ref), '--']
+    : ['ls-files', '-sz']);
+  const blobs = new Map<string, string>();
+  for (const entry of entries.split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab < 0) continue;
+    const [mode, second, third] = entry.slice(0, tab).split(' ');
+    if (!mode?.startsWith('100') || (!ref && third !== '0')) continue;
+    const oid = ref ? third : second;
+    if (oid) blobs.set(normalizePosixPath(entry.slice(tab + 1)), oid);
+  }
+  return blobs;
+}
+
+// Reuse small, immutable source blobs between live UI refreshes. Bound both
+// the number of entries and the memory held by strings.
+const blobCache = new Map<string, string | null>();
+let cachedUnits = 0;
+function rememberBlob(id: string, source: string | null): void {
+  const size = source?.length ?? 0;
+  if (size > 512 * 1024) return;
+  while (blobCache.size >= 16000 || cachedUnits + size > 16 * 1024 * 1024) {
+    const first = blobCache.keys().next().value!;
+    cachedUnits -= blobCache.get(first)?.length ?? 0;
+    blobCache.delete(first);
+  }
+  blobCache.set(id, source);
+  cachedUnits += size;
+}
+
+function readBatch(root: string, ids: string[], output: Map<string, string | null>): void {
+  let bytes: Buffer;
+  try {
+    bytes = execFileSync('git', ['cat-file', '--batch'], {
+      cwd: root, input: ids.join('\n') + '\n', maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOBUFS' || ids.length <= 1) throw error;
+    const mid = Math.floor(ids.length / 2);
+    readBatch(root, ids.slice(0, mid), output);
+    readBatch(root, ids.slice(mid), output);
+    return;
+  }
+  let start = 0;
+  for (const id of ids) {
+    const end = bytes.indexOf(10, start);
+    const [oid, type, size] = bytes.toString('ascii', start, end).split(' ');
+    const stop = end + 1 + Number(size);
+    if (oid !== id || type !== 'blob' || bytes[stop] !== 10) {
+      throw new Error('Invalid Git batch output for ' + id);
     }
+    const content = bytes.subarray(end + 1, stop);
+    const source = content.includes(0) ? null : content.toString('utf8');
+    output.set(id, source);
+    rememberBlob(id, source);
+    start = stop + 1;
+  }
+}
 
-    if (content === null) {
-      const resolvedRoot = path.resolve(repoRoot);
-      const absPath = path.resolve(resolvedRoot, normalized);
-      const insideRepo =
-        absPath === resolvedRoot || absPath.startsWith(`${resolvedRoot}${path.sep}`);
-      if (insideRepo && existsSync(absPath)) {
-        try {
-          const buf = readFileSync(absPath);
-          if (!buf.includes(0)) {
-            content = buf.toString('utf8');
-          }
-        } catch {
-          content = null;
-        }
-      }
-    }
+function batchReader(root: string, blobs: Map<string, string>, include: (file: string) => boolean): Reader {
+  const byId = new Map<string, string | null>();
+  const wanted = new Set<string>();
+  for (const [file, id] of blobs) {
+    if (!include(file)) continue;
+    if (blobCache.has(id)) byId.set(id, blobCache.get(id)!);
+    else wanted.add(id);
+  }
+  const ids = [...wanted];
+  for (let i = 0; i < ids.length; i += 512) readBatch(root, ids.slice(i, i + 512), byId);
+  return (file) => byId.get(blobs.get(normalizePosixPath(file)) ?? '') ?? null;
+}
 
-    cache.set(normalized, content);
-    return content;
-  };
+function isAnalysisInput(file: string): boolean {
+  return !!getResolverForFile(file) || /(?:^|\/)(?:package\.json|tsconfig(?:\.base)?\.json|jsconfig\.json|composer\.json|go\.mod|\.difforder\.json|pubspec\.yaml|\.luaurc|[^/]+\.project\.json)$/.test(file);
+}
+
+export function getAnalysisSnapshot(root: string, options: AnalysisOptions, changes: ChangedFileInput[]) {
+  const target = options.staged ? '' : extractTargetGitRef(options.ref);
+  const tree = target === null ? null : listBlobs(root, target);
+  const allFiles = tree ? new Set(tree.keys()) : getTrackedFiles(root);
+  const readFile = tree ? batchReader(root, tree, isAnalysisInput) : createRepoFileReader(root, options);
+  const wanted = new Set(changes.filter((f) => ['D', 'M', 'R'].includes(f.status))
+    .map((f) => f.oldPath ?? f.path).filter(isAnalysisInput));
+  const base = wanted.size ? extractBaseGitRef(root, options) : null;
+  const readBaseFile = base
+    ? batchReader(root, listBlobs(root, base), (file) => wanted.has(file))
+    : () => null;
+  return { allFiles, readFile, readBaseFile };
 }
 
 export function runGitDiffWithOrder(

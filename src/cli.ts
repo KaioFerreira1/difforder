@@ -2,8 +2,7 @@
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { analyzeDiff } from './analyzer.js';
-import { loadDifforderConfig } from './config.js';
+import { analyzeWithConfig } from './analyzer.js';
 import {
   clearDaemonState,
   getRunningDaemon,
@@ -18,10 +17,10 @@ import {
   formatOrderfile,
   formatTerminal
 } from './formatters/index.js';
-import { createRepoFileReader, getRepoRoot, runGitDiffWithOrder } from './git.js';
+import { runGitDiffWithOrder } from './git.js';
 import { startUiServer } from './server.js';
 import { runInteractiveReview } from './tui.js';
-import type { AnalysisOptions } from './types.js';
+import type { AnalysisOptions, DifforderConfig } from './types.js';
 
 type OutputFormat = 'terminal' | 'markdown' | 'json' | 'orderfile' | 'html';
 
@@ -410,11 +409,9 @@ export function runCli(argv: string[]): number {
   };
 
   let result;
-  let repoConfig = {};
+  let repoConfig: DifforderConfig;
   try {
-    const repoRoot = getRepoRoot(parsed.cwd ?? process.cwd());
-    repoConfig = loadDifforderConfig(createRepoFileReader(repoRoot, analysisOptions));
-    result = analyzeDiff(analysisOptions);
+    ({ result, config: repoConfig } = analyzeWithConfig(analysisOptions));
   } catch (err) {
     const msg = (err as Error).message || String(err);
     process.stderr.write(`difforder: failed to analyze git diff — ${msg}\n`);
@@ -477,9 +474,9 @@ export function runCli(argv: string[]): number {
   }
 
   const shouldFailCycles =
-    parsed.failOnCycles || (repoConfig as { failOnCycles?: boolean }).failOnCycles === true;
+    parsed.failOnCycles || repoConfig.failOnCycles === true;
   const shouldFailBreaking =
-    parsed.failOnBreaking || (repoConfig as { failOnBreaking?: boolean }).failOnBreaking === true;
+    parsed.failOnBreaking || repoConfig.failOnBreaking === true;
 
   if (shouldFailBreaking && result.breakingExports.length > 0) {
     process.stderr.write(

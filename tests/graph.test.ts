@@ -13,6 +13,23 @@ function makeChanged(path: string, additions = 20, deletions = 5): ChangedFileIn
 }
 
 describe('topological sort, cycles, and blast radius', () => {
+  it('preserves all shortest causes downstream and honors depth zero', () => {
+    const files: Record<string, string> = {
+      'a.ts': 'export const a = 1;',
+      'b.ts': 'export const b = 2;',
+      'both.ts': 'import "./a"; import "./b";',
+      'end.ts': 'import "./both";'
+    };
+    const run = (maxBlastRadiusDepth: number) => analyzeChangedFiles({
+      repoRoot: '/repo', refSpec: 'test', allFiles: new Set(Object.keys(files)),
+      changedFiles: [makeChanged('a.ts'), makeChanged('b.ts')],
+      readFile: (file) => files[file] ?? null, maxBlastRadiusDepth
+    });
+    expect(run(0).blastRadius).toEqual([]);
+    expect(run(1).blastRadius.map((b) => b.path)).toEqual(['both.ts']);
+    expect(run(2).blastRadius[1]?.directDepsChanged).toEqual(['a.ts', 'b.ts']);
+  });
+
   it('orders a multi-layer chain strictly bottom-up and eliminates alphabetical inversions', () => {
     // Alphabetical order would be: App.tsx -> checkout.service.ts -> pricing.ts -> types.ts (completely backwards!)
     const files: Record<string, string> = {

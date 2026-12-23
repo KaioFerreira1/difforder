@@ -2,7 +2,7 @@
 
 
 // src/action.ts
-import { appendFileSync, existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
+import { appendFileSync, existsSync, readFileSync as readFileSync2 } from "node:fs";
 
 // src/analyzer.ts
 import path11 from "node:path";
@@ -241,307 +241,11 @@ function loadDifforderConfig(readFile) {
 
 // src/git.ts
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
-function runGit(repoRoot, args) {
-  return execFileSync("git", args, {
-    cwd: repoRoot,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true
-  });
-}
-function getRepoRoot(cwd = process.cwd()) {
-  const out = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true
-  }).trim();
-  return out;
-}
-function hasCommits(repoRoot) {
-  try {
-    runGit(repoRoot, ["rev-parse", "--verify", "HEAD"]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function getTrackedFiles(repoRoot) {
-  const out = runGit(repoRoot, ["ls-files", "-z"]);
-  const files = /* @__PURE__ */ new Set();
-  for (const entry of out.split("\0")) {
-    if (entry.length > 0) {
-      files.add(normalizePosixPath(entry));
-    }
-  }
-  return files;
-}
-function getUntrackedFiles(repoRoot) {
-  const out = runGit(repoRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);
-  return out.split("\0").filter((entry) => entry.length > 0).map(normalizePosixPath);
-}
-function validateGitRef(ref) {
-  const trimmed = ref.trim();
-  if (!trimmed) {
-    throw new Error("Git ref must not be empty.");
-  }
-  if (trimmed.startsWith("-")) {
-    throw new Error(`Unsafe git ref "${trimmed}": refs cannot start with "-".`);
-  }
-  if (/[\0\r\n]/.test(trimmed)) {
-    throw new Error("Unsafe git ref: control characters are not allowed.");
-  }
-  return trimmed;
-}
-function buildDiffBaseArgs(repoRoot, options) {
-  if (options.staged) {
-    return { args: ["--cached"], refSpec: "staged" };
-  }
-  if (options.ref) {
-    const safeRef = validateGitRef(options.ref);
-    return { args: [safeRef], refSpec: safeRef };
-  }
-  if (hasCommits(repoRoot)) {
-    return { args: ["HEAD"], refSpec: "working-tree vs HEAD" };
-  }
-  return { args: [], refSpec: "working-tree" };
-}
-function parseNameStatusZ(raw) {
-  const result = /* @__PURE__ */ new Map();
-  const parts = raw.split("\0");
-  let i = 0;
-  while (i < parts.length) {
-    const token = parts[i];
-    if (!token) {
-      i++;
-      continue;
-    }
-    const code = token[0];
-    if (code === "R" || code === "C") {
-      const oldPath = parts[i + 1];
-      const newPath = parts[i + 2];
-      if (newPath) {
-        result.set(normalizePosixPath(newPath), {
-          status: code,
-          oldPath: oldPath ? normalizePosixPath(oldPath) : void 0
-        });
-      }
-      i += 3;
-    } else {
-      const filePath = parts[i + 1];
-      if (filePath) {
-        result.set(normalizePosixPath(filePath), { status: code });
-      }
-      i += 2;
-    }
-  }
-  return result;
-}
-function parseNumstatZ(raw) {
-  const result = /* @__PURE__ */ new Map();
-  const parts = raw.split("\0");
-  let i = 0;
-  while (i < parts.length) {
-    const entry = parts[i];
-    if (!entry) {
-      i++;
-      continue;
-    }
-    const tabParts = entry.split("	");
-    if (tabParts.length < 3) {
-      i++;
-      continue;
-    }
-    const addStr = tabParts[0];
-    const delStr = tabParts[1];
-    const binary = addStr === "-" || delStr === "-";
-    const additions = binary ? 0 : Number.parseInt(addStr, 10) || 0;
-    const deletions = binary ? 0 : Number.parseInt(delStr, 10) || 0;
-    if (tabParts[2] === "") {
-      const newPath = parts[i + 2];
-      if (newPath) {
-        result.set(normalizePosixPath(newPath), { additions, deletions, binary });
-      }
-      i += 3;
-    } else {
-      const filePath = tabParts.slice(2).join("	");
-      result.set(normalizePosixPath(filePath), { additions, deletions, binary });
-      i += 1;
-    }
-  }
-  return result;
-}
-function getChangedFilesFromGit(repoRoot, options = {}) {
-  const { args, refSpec } = buildDiffBaseArgs(repoRoot, options);
-  const nameStatusRaw = runGit(repoRoot, ["diff", "--name-status", "-z", "--find-renames", ...args]);
-  const numstatRaw = runGit(repoRoot, ["diff", "--numstat", "-z", "--find-renames", ...args]);
-  const statusMap = parseNameStatusZ(nameStatusRaw);
-  const numstatMap = parseNumstatZ(numstatRaw);
-  const files = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const [filePath, info] of statusMap.entries()) {
-    seen.add(filePath);
-    const stat = numstatMap.get(filePath) ?? { additions: 0, deletions: 0, binary: false };
-    let diffText;
-    if (options.includeDiffText) {
-      diffText = getFileDiffText(repoRoot, filePath, args);
-    }
-    files.push({
-      path: filePath,
-      oldPath: info.oldPath,
-      status: info.status,
-      additions: stat.additions,
-      deletions: stat.deletions,
-      binary: stat.binary,
-      diffText
-    });
-  }
-  if (options.includeUntracked && !options.ref && !options.staged) {
-    for (const relPath of getUntrackedFiles(repoRoot)) {
-      if (seen.has(relPath)) continue;
-      seen.add(relPath);
-      const abs = path.join(repoRoot, relPath);
-      let additions = 0;
-      let binary = false;
-      let diffText;
-      try {
-        const buf = readFileSync(abs);
-        binary = buf.includes(0);
-        if (!binary) {
-          const text = buf.toString("utf8");
-          const lines = text.length === 0 ? [] : text.split(/\r?\n/);
-          additions = lines.length;
-          if (options.includeDiffText) {
-            diffText = [
-              `diff --git a/${relPath} b/${relPath}`,
-              "new file mode 100644",
-              "--- /dev/null",
-              `+++ b/${relPath}`,
-              `@@ -0,0 +1,${lines.length} @@`,
-              ...lines.map((l) => `+${l}`)
-            ].join("\n");
-          }
-        }
-      } catch {
-      }
-      files.push({
-        path: relPath,
-        status: "A",
-        additions,
-        deletions: 0,
-        binary,
-        diffText
-      });
-    }
-  }
-  return { files, refSpec };
-}
-function getFileDiffText(repoRoot, filePath, baseArgs) {
-  try {
-    return runGit(repoRoot, ["diff", "--no-color", "--find-renames", ...baseArgs, "--", filePath]);
-  } catch {
-    return "";
-  }
-}
-function extractTargetGitRef(ref) {
-  if (!ref) return null;
-  if (ref.includes("...")) {
-    const right = ref.split("...")[1]?.trim();
-    return right || "HEAD";
-  }
-  if (ref.includes("..")) {
-    const right = ref.split("..")[1]?.trim();
-    return right || "HEAD";
-  }
-  return null;
-}
-function extractBaseGitRef(repoRoot, options = {}) {
-  if (options.staged || !options.ref) {
-    return hasCommits(repoRoot) ? "HEAD" : null;
-  }
-  const ref = validateGitRef(options.ref);
-  if (ref.includes("...")) {
-    const [leftRaw, rightRaw] = ref.split("...");
-    const left = validateGitRef(leftRaw?.trim() || "HEAD");
-    const right = validateGitRef(rightRaw?.trim() || "HEAD");
-    try {
-      return runGit(repoRoot, ["merge-base", left, right]).trim();
-    } catch {
-      return left;
-    }
-  }
-  if (ref.includes("..")) {
-    const left = validateGitRef(ref.split("..")[0]?.trim() || "HEAD");
-    return left;
-  }
-  return ref;
-}
-function createBaseRepoFileReader(repoRoot, options = {}) {
-  const baseRef = extractBaseGitRef(repoRoot, options);
-  const cache = /* @__PURE__ */ new Map();
-  return (relPath) => {
-    if (!baseRef) return null;
-    const normalized = normalizePosixPath(relPath);
-    if (cache.has(normalized)) {
-      return cache.get(normalized);
-    }
-    let content = null;
-    try {
-      content = runGit(repoRoot, ["show", `${baseRef}:${normalized}`]);
-    } catch {
-      content = null;
-    }
-    cache.set(normalized, content);
-    return content;
-  };
-}
-function createRepoFileReader(repoRoot, options = {}) {
-  const targetRef = options.staged ? ":0" : extractTargetGitRef(options.ref);
-  const cache = /* @__PURE__ */ new Map();
-  return (relPath) => {
-    const normalized = normalizePosixPath(relPath);
-    if (cache.has(normalized)) {
-      return cache.get(normalized);
-    }
-    let content = null;
-    if (targetRef === ":0") {
-      try {
-        content = runGit(repoRoot, ["show", `:${normalized}`]);
-      } catch {
-        content = null;
-      }
-    } else if (targetRef) {
-      try {
-        content = runGit(repoRoot, ["show", `${targetRef}:${normalized}`]);
-      } catch {
-        content = null;
-      }
-    }
-    if (content === null) {
-      const resolvedRoot = path.resolve(repoRoot);
-      const absPath = path.resolve(resolvedRoot, normalized);
-      const insideRepo = absPath === resolvedRoot || absPath.startsWith(`${resolvedRoot}${path.sep}`);
-      if (insideRepo && existsSync(absPath)) {
-        try {
-          const buf = readFileSync(absPath);
-          if (!buf.includes(0)) {
-            content = buf.toString("utf8");
-          }
-        } catch {
-          content = null;
-        }
-      }
-    }
-    cache.set(normalized, content);
-    return content;
-  };
-}
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import path8 from "node:path";
 
-// src/graph.ts
-import path9 from "node:path";
+// src/resolvers/index.ts
+import path7 from "node:path";
 
 // src/resolvers/csharp.ts
 function stripCSharpComments(source) {
@@ -593,11 +297,8 @@ var csharpResolver = {
   }
 };
 
-// src/resolvers/index.ts
-import path8 from "node:path";
-
 // src/resolvers/go.ts
-import path2 from "node:path";
+import path from "node:path";
 function stripGoComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 }
@@ -654,7 +355,7 @@ var goResolver = {
     for (const candidate of ctx.allFiles) {
       if (!candidate.endsWith(".go") || candidate.endsWith("_test.go")) continue;
       if (candidate === normalizedFrom) continue;
-      if (path2.posix.dirname(candidate) === pkgDir) {
+      if (path.posix.dirname(candidate) === pkgDir) {
         matches.push(candidate);
       }
     }
@@ -663,7 +364,7 @@ var goResolver = {
 };
 
 // src/resolvers/js-ts.ts
-import path3 from "node:path";
+import path2 from "node:path";
 var JS_TS_EXTENSIONS = [
   ".ts",
   ".tsx",
@@ -845,6 +546,56 @@ function tokenizeJsTs(source) {
   }
   return tokens;
 }
+function jsImportedNames(source, specifier) {
+  const tokens = tokenizeJsTs(source);
+  const names = /* @__PURE__ */ new Set();
+  const namespaces = /* @__PURE__ */ new Set();
+  const bindings = (start, end, commonJs = false) => {
+    let i = start;
+    if (tokens[i]?.value === "type" && tokens[i + 1]?.value !== "," && i + 1 < end) i++;
+    if (tokens[i]?.type === "ident" && i < end) {
+      if (commonJs) namespaces.add(tokens[i].value);
+      else names.add("default");
+      i++;
+      if (tokens[i]?.value === ",") i++;
+    }
+    if (tokens[i]?.value === "*" && tokens[i + 1]?.value === "as") {
+      if (tokens[i + 2]) namespaces.add(tokens[i + 2].value);
+      return;
+    }
+    if (tokens[i]?.value !== "{") return;
+    for (i++; i < end && tokens[i]?.value !== "}"; i++) {
+      if (tokens[i]?.value === "type" && tokens[i + 1]?.type === "ident" && tokens[i + 1]?.value !== "as") i++;
+      if (tokens[i]?.type === "ident" || tokens[i]?.type === "string") names.add(tokens[i].value);
+      while (i < end && tokens[i]?.value !== "," && tokens[i]?.value !== "}") i++;
+    }
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type !== "string" || token.value !== specifier) continue;
+    if (tokens[i - 1]?.value === "from") {
+      let start = i - 2;
+      while (start >= 0 && !["import", "export", ";"].includes(tokens[start].value)) start--;
+      if (start >= 0 && tokens[start]?.value !== ";") bindings(start + 1, i - 1);
+    } else if (tokens[i - 1]?.value === "(" && ["require", "import"].includes(tokens[i - 2]?.value ?? "")) {
+      if (tokens[i + 2]?.value === "." && tokens[i + 3]) names.add(tokens[i + 3].value);
+      let assign = i - 3;
+      if (tokens[assign]?.value === "await") assign--;
+      if (tokens[assign]?.value === "=") {
+        let start = assign - 1;
+        if (tokens[start]?.value === "}") while (start > 0 && tokens[start]?.value !== "{") start--;
+        if (start >= 0) bindings(start, assign, true);
+      }
+    }
+  }
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].type !== "ident" || !namespaces.has(tokens[i].value)) continue;
+    const j = i + (tokens[i + 1]?.value === "?" ? 2 : 1);
+    if (tokens[j]?.value === "." && tokens[j + 1]?.type === "ident") names.add(tokens[j + 1].value);
+    if (tokens[j]?.value === "[" && tokens[j + 1]?.type === "string") names.add(tokens[j + 1].value);
+  }
+  return names;
+}
 function addUniqueImport(imports, seen, specifier, isTypeOnly = false) {
   const key = `${specifier}|${isTypeOnly ? "t" : "v"}`;
   if (!seen.has(key) && specifier.trim().length > 0) {
@@ -971,11 +722,8 @@ function parseJsTsSource(source) {
         let nameIdx = k + 1;
         if (tokens[nameIdx]?.value === "*") nameIdx++;
         const nameTok = tokens[nameIdx];
-        if (nameTok?.type === "ident") {
-          addExport(nameTok.value);
-        } else if (isDefault) {
-          addExport("default");
-        }
+        if (isDefault) addExport("default");
+        else if (nameTok?.type === "ident") addExport(nameTok.value);
       } else if (isDefault) {
         addExport("default");
       }
@@ -992,7 +740,7 @@ function tryResolveCandidate(candidatePosix, allFiles) {
   if (allFiles.has(clean)) {
     return clean;
   }
-  const ext = path3.posix.extname(clean);
+  const ext = path2.posix.extname(clean);
   if (ext && JS_TO_TS_EXT_MAP[ext]) {
     const stem = clean.slice(0, -ext.length);
     for (const mappedExt of JS_TO_TS_EXT_MAP[ext]) {
@@ -1026,8 +774,8 @@ var jsTsResolver = {
     const cleaned = specifier.split("?")[0].split("#")[0];
     if (!cleaned) return [];
     if (cleaned.startsWith(".")) {
-      const fromDir = path3.posix.dirname(normalizePosixPath(fromFile));
-      const joined = path3.posix.normalize(path3.posix.join(fromDir, cleaned));
+      const fromDir = path2.posix.dirname(normalizePosixPath(fromFile));
+      const joined = path2.posix.normalize(path2.posix.join(fromDir, cleaned));
       const hit = tryResolveCandidate(joined, ctx.allFiles);
       return hit ? [hit] : [];
     }
@@ -1037,8 +785,8 @@ var jsTsResolver = {
         if (starIdx === -1) {
           if (cleaned === rule.pattern) {
             for (const target of rule.targets) {
-              const joined = path3.posix.normalize(
-                path3.posix.join(ctx.tsconfigPaths.baseUrl, target)
+              const joined = path2.posix.normalize(
+                path2.posix.join(ctx.tsconfigPaths.baseUrl, target)
               );
               const hit = tryResolveCandidate(joined, ctx.allFiles);
               if (hit) return [hit];
@@ -1051,8 +799,8 @@ var jsTsResolver = {
             const matched = cleaned.slice(prefix.length, cleaned.length - suffix.length);
             for (const target of rule.targets) {
               const replaced = target.replace("*", matched);
-              const joined = path3.posix.normalize(
-                path3.posix.join(ctx.tsconfigPaths.baseUrl, replaced)
+              const joined = path2.posix.normalize(
+                path2.posix.join(ctx.tsconfigPaths.baseUrl, replaced)
               );
               const hit = tryResolveCandidate(joined, ctx.allFiles);
               if (hit) return [hit];
@@ -1061,8 +809,8 @@ var jsTsResolver = {
         }
       }
       if (ctx.tsconfigPaths.baseUrl && ctx.tsconfigPaths.baseUrl !== ".") {
-        const joined = path3.posix.normalize(
-          path3.posix.join(ctx.tsconfigPaths.baseUrl, cleaned)
+        const joined = path2.posix.normalize(
+          path2.posix.join(ctx.tsconfigPaths.baseUrl, cleaned)
         );
         const hit = tryResolveCandidate(joined, ctx.allFiles);
         if (hit) return [hit];
@@ -1077,8 +825,8 @@ var jsTsResolver = {
       for (const [pkgName, entryPath] of ctx.workspacePackages.entries()) {
         if (cleaned.startsWith(`${pkgName}/`)) {
           const sub = cleaned.slice(pkgName.length + 1);
-          const pkgRoot = path3.posix.dirname(entryPath);
-          const hit = tryResolveCandidate(path3.posix.join(pkgRoot, sub), ctx.allFiles) ?? tryResolveCandidate(path3.posix.join(pkgRoot, "src", sub), ctx.allFiles);
+          const pkgRoot = path2.posix.dirname(entryPath);
+          const hit = tryResolveCandidate(path2.posix.join(pkgRoot, sub), ctx.allFiles) ?? tryResolveCandidate(path2.posix.join(pkgRoot, "src", sub), ctx.allFiles);
           if (hit) return [hit];
         }
       }
@@ -1165,7 +913,7 @@ var jvmResolver = {
 };
 
 // src/resolvers/php.ts
-import path4 from "node:path";
+import path3 from "node:path";
 function stripPhpComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "").replace(/#[^\n]*/g, "");
 }
@@ -1230,10 +978,10 @@ var phpResolver = {
   },
   resolve(specifier, fromFile, ctx) {
     const normalizedFrom = normalizePosixPath(fromFile);
-    const fromDir = path4.posix.dirname(normalizedFrom);
+    const fromDir = path3.posix.dirname(normalizedFrom);
     if (specifier.startsWith("file:")) {
       const rel = specifier.slice(5);
-      const joined = normalizePosixPath(path4.posix.join(fromDir, rel));
+      const joined = normalizePosixPath(path3.posix.join(fromDir, rel));
       if (ctx.allFiles.has(joined) && joined !== normalizedFrom) return [joined];
       return [];
     }
@@ -1241,7 +989,7 @@ var phpResolver = {
       for (const [prefix, dir] of ctx.phpPsr4Map.entries()) {
         if (specifier.startsWith(prefix)) {
           const rest = specifier.slice(prefix.length).replace(/\\/g, "/");
-          const candidate = normalizePosixPath(path4.posix.join(dir, `${rest}.php`));
+          const candidate = normalizePosixPath(path3.posix.join(dir, `${rest}.php`));
           if (ctx.allFiles.has(candidate) && candidate !== normalizedFrom) {
             return [candidate];
           }
@@ -1264,7 +1012,7 @@ var phpResolver = {
 };
 
 // src/resolvers/python.ts
-import path5 from "node:path";
+import path4 from "node:path";
 function stripPythonCommentsAndDocstrings(source) {
   const withoutTriple = source.replace(/("""[\s\S]*?"""|'''[\s\S]*?''')/g, "");
   return withoutTriple.split("\n").map((line) => {
@@ -1346,7 +1094,7 @@ var pythonResolver = {
   },
   resolve(specifier, fromFile, ctx) {
     const normalizedFrom = normalizePosixPath(fromFile);
-    const fromDir = path5.posix.dirname(normalizedFrom);
+    const fromDir = path4.posix.dirname(normalizedFrom);
     const tryPythonPath = (basePath) => {
       const clean = normalizePosixPath(basePath);
       if (ctx.allFiles.has(`${clean}.py`)) return `${clean}.py`;
@@ -1359,24 +1107,24 @@ var pythonResolver = {
       const rest = relMatch[2];
       let targetDir = fromDir;
       for (let i = 1; i < dots; i++) {
-        targetDir = path5.posix.dirname(targetDir);
+        targetDir = path4.posix.dirname(targetDir);
       }
       if (!rest) {
-        const initPath = normalizePosixPath(path5.posix.join(targetDir, "__init__.py"));
+        const initPath = normalizePosixPath(path4.posix.join(targetDir, "__init__.py"));
         return ctx.allFiles.has(initPath) ? [initPath] : [];
       }
       const relSub = rest.replace(/\./g, "/");
-      const hit = tryPythonPath(path5.posix.join(targetDir, relSub));
+      const hit = tryPythonPath(path4.posix.join(targetDir, relSub));
       return hit ? [hit] : [];
     }
     const modPath = specifier.replace(/\./g, "/");
-    const direct = tryPythonPath(modPath) ?? tryPythonPath(path5.posix.join("src", modPath));
+    const direct = tryPythonPath(modPath) ?? tryPythonPath(path4.posix.join("src", modPath));
     return direct ? [direct] : [];
   }
 };
 
 // src/resolvers/ruby.ts
-import path6 from "node:path";
+import path5 from "node:path";
 function stripRubyComments(source) {
   return source.replace(/^=begin[\s\S]*?^=end\s*$/gm, "").replace(/#[^\n]*/g, "");
 }
@@ -1422,7 +1170,7 @@ var rubyResolver = {
   },
   resolve(specifier, fromFile, ctx) {
     const normalizedFrom = normalizePosixPath(fromFile);
-    const fromDir = path6.posix.dirname(normalizedFrom);
+    const fromDir = path5.posix.dirname(normalizedFrom);
     const tryRb = (candidate) => {
       const clean = normalizePosixPath(candidate);
       if (ctx.allFiles.has(clean)) return clean;
@@ -1431,15 +1179,15 @@ var rubyResolver = {
     };
     if (specifier.startsWith("rel:")) {
       const relTarget = specifier.slice(4);
-      const hit = tryRb(path6.posix.join(fromDir, relTarget));
+      const hit = tryRb(path5.posix.join(fromDir, relTarget));
       return hit && hit !== normalizedFrom ? [hit] : [];
     }
     const candidates = [
       specifier,
-      path6.posix.join("lib", specifier),
-      path6.posix.join("app", specifier),
-      path6.posix.join("app/models", specifier),
-      path6.posix.join("app/services", specifier)
+      path5.posix.join("lib", specifier),
+      path5.posix.join("app", specifier),
+      path5.posix.join("app/models", specifier),
+      path5.posix.join("app/services", specifier)
     ];
     for (const c of candidates) {
       const hit = tryRb(c);
@@ -1450,7 +1198,7 @@ var rubyResolver = {
 };
 
 // src/resolvers/rust.ts
-import path7 from "node:path";
+import path6 from "node:path";
 function stripRustComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 }
@@ -1494,11 +1242,11 @@ var rustResolver = {
   },
   resolve(specifier, fromFile, ctx) {
     const normalizedFrom = normalizePosixPath(fromFile);
-    const fromDir = path7.posix.dirname(normalizedFrom);
+    const fromDir = path6.posix.dirname(normalizedFrom);
     const tryRustMod = (dir, modName) => {
-      const fileCandidate = normalizePosixPath(path7.posix.join(dir, `${modName}.rs`));
+      const fileCandidate = normalizePosixPath(path6.posix.join(dir, `${modName}.rs`));
       if (ctx.allFiles.has(fileCandidate)) return fileCandidate;
-      const modCandidate = normalizePosixPath(path7.posix.join(dir, modName, "mod.rs"));
+      const modCandidate = normalizePosixPath(path6.posix.join(dir, modName, "mod.rs"));
       if (ctx.allFiles.has(modCandidate)) return modCandidate;
       return null;
     };
@@ -1514,13 +1262,13 @@ var rustResolver = {
       for (let len = parts.length - 1; len >= 1; len--) {
         const segs = parts.slice(1, len + 1);
         const modName = segs[segs.length - 1];
-        const parent = path7.posix.join(crateSrc, ...segs.slice(0, -1));
+        const parent = path6.posix.join(crateSrc, ...segs.slice(0, -1));
         const hit = tryRustMod(parent, modName);
         if (hit && hit !== normalizedFrom) return [hit];
       }
     }
     if (parts[0] === "super" && parts.length >= 2) {
-      const parentDir = path7.posix.dirname(fromDir);
+      const parentDir = path6.posix.dirname(fromDir);
       const hit = tryRustMod(parentDir, parts[1]);
       if (hit && hit !== normalizedFrom) return [hit];
     }
@@ -1575,11 +1323,381 @@ for (const resolver of BUILTIN_RESOLVERS) {
   }
 }
 function getResolverForFile(filePath) {
-  const ext = path8.posix.extname(filePath.replace(/\\/g, "/")).toLowerCase();
+  const ext = path7.posix.extname(filePath.replace(/\\/g, "/")).toLowerCase();
   return EXTENSION_MAP.get(ext) ?? null;
 }
 
+// src/git.ts
+function runGit(repoRoot, args) {
+  return execFileSync("git", args, {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true
+  });
+}
+function getRepoRoot(cwd = process.cwd()) {
+  const out = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true
+  }).trim();
+  return out;
+}
+function hasCommits(repoRoot) {
+  try {
+    runGit(repoRoot, ["rev-parse", "--verify", "HEAD"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function getTrackedFiles(repoRoot) {
+  const out = runGit(repoRoot, ["ls-files", "-z"]);
+  const files = /* @__PURE__ */ new Set();
+  for (const entry of out.split("\0")) {
+    if (entry.length > 0) {
+      files.add(normalizePosixPath(entry));
+    }
+  }
+  return files;
+}
+function getUntrackedFiles(repoRoot) {
+  const out = runGit(repoRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  return out.split("\0").filter((entry) => entry.length > 0).map(normalizePosixPath);
+}
+function validateGitRef(ref) {
+  const trimmed = ref.trim();
+  if (!trimmed) {
+    throw new Error("Git ref must not be empty.");
+  }
+  if (trimmed.startsWith("-")) {
+    throw new Error(`Unsafe git ref "${trimmed}": refs cannot start with "-".`);
+  }
+  if (/[\0\r\n]/.test(trimmed)) {
+    throw new Error("Unsafe git ref: control characters are not allowed.");
+  }
+  return trimmed;
+}
+function buildDiffBaseArgs(repoRoot, options) {
+  if (options.staged) {
+    return { args: ["--cached"], refSpec: "staged" };
+  }
+  if (options.ref) {
+    const safeRef = validateGitRef(options.ref);
+    return { args: [safeRef], refSpec: safeRef };
+  }
+  if (hasCommits(repoRoot)) {
+    return { args: ["HEAD"], refSpec: "working-tree vs HEAD" };
+  }
+  return { args: ["--cached"], refSpec: "working-tree" };
+}
+function parseNameStatusZ(raw) {
+  const result = /* @__PURE__ */ new Map();
+  const parts = raw.split("\0");
+  let i = 0;
+  while (i < parts.length) {
+    const token = parts[i];
+    if (!token) {
+      i++;
+      continue;
+    }
+    const code = token[0];
+    if (code === "R" || code === "C") {
+      const oldPath = parts[i + 1];
+      const newPath = parts[i + 2];
+      if (newPath) {
+        result.set(normalizePosixPath(newPath), {
+          status: code,
+          oldPath: oldPath ? normalizePosixPath(oldPath) : void 0
+        });
+      }
+      i += 3;
+    } else {
+      const filePath = parts[i + 1];
+      if (filePath) {
+        result.set(normalizePosixPath(filePath), { status: code });
+      }
+      i += 2;
+    }
+  }
+  return result;
+}
+function parseNumstatZ(raw) {
+  const result = /* @__PURE__ */ new Map();
+  const parts = raw.split("\0");
+  let i = 0;
+  while (i < parts.length) {
+    const entry = parts[i];
+    if (!entry) {
+      i++;
+      continue;
+    }
+    const tabParts = entry.split("	");
+    if (tabParts.length < 3) {
+      i++;
+      continue;
+    }
+    const addStr = tabParts[0];
+    const delStr = tabParts[1];
+    const binary = addStr === "-" || delStr === "-";
+    const additions = binary ? 0 : Number.parseInt(addStr, 10) || 0;
+    const deletions = binary ? 0 : Number.parseInt(delStr, 10) || 0;
+    if (tabParts[2] === "") {
+      const newPath = parts[i + 2];
+      if (newPath) {
+        result.set(normalizePosixPath(newPath), { additions, deletions, binary });
+      }
+      i += 3;
+    } else {
+      const filePath = tabParts.slice(2).join("	");
+      result.set(normalizePosixPath(filePath), { additions, deletions, binary });
+      i += 1;
+    }
+  }
+  return result;
+}
+function getChangedFilesFromGit(repoRoot, options = {}) {
+  const { args, refSpec } = buildDiffBaseArgs(repoRoot, options);
+  const common = ["--no-ext-diff", "--no-textconv", "--find-renames", ...args, "--"];
+  const nameStatusRaw = runGit(repoRoot, ["diff", "--name-status", "-z", ...common]);
+  const numstatRaw = runGit(repoRoot, ["diff", "--numstat", "-z", ...common]);
+  const statusMap = parseNameStatusZ(nameStatusRaw);
+  const numstatMap = parseNumstatZ(numstatRaw);
+  const files = [];
+  const seen = /* @__PURE__ */ new Set();
+  const patches = options.includeDiffText && statusMap.size ? runGit(repoRoot, ["diff", "--patch", "--no-color", ...common]).split(/(?=^diff --git )/m) : [];
+  for (const [filePath, info] of statusMap.entries()) {
+    seen.add(filePath);
+    const stat = numstatMap.get(filePath) ?? { additions: 0, deletions: 0, binary: false };
+    let diffText;
+    if (options.includeDiffText) {
+      diffText = patches.length === statusMap.size ? patches[files.length] : getFileDiffText(repoRoot, filePath, args, info.oldPath);
+    }
+    files.push({
+      path: filePath,
+      oldPath: info.oldPath,
+      status: info.status,
+      additions: stat.additions,
+      deletions: stat.deletions,
+      binary: stat.binary,
+      diffText
+    });
+  }
+  if (options.includeUntracked && !options.ref && !options.staged) {
+    for (const relPath of getUntrackedFiles(repoRoot)) {
+      if (seen.has(relPath)) continue;
+      seen.add(relPath);
+      let additions = 0;
+      let binary = false;
+      let diffText;
+      try {
+        const buf = readLocalFile(repoRoot, relPath);
+        if (!buf) continue;
+        binary = buf.includes(0);
+        if (!binary) {
+          const text = buf.toString("utf8");
+          const lines = text.length === 0 ? [] : text.replace(/\r?\n$/, "").split(/\r?\n/);
+          additions = lines.length;
+          if (options.includeDiffText) {
+            diffText = [
+              `diff --git a/${relPath} b/${relPath}`,
+              "new file mode 100644",
+              "--- /dev/null",
+              `+++ b/${relPath}`,
+              `@@ -0,0 +1,${lines.length} @@`,
+              ...lines.map((l) => `+${l}`)
+            ].join("\n");
+          }
+        }
+      } catch {
+      }
+      files.push({
+        path: relPath,
+        status: "A",
+        additions,
+        deletions: 0,
+        binary,
+        diffText
+      });
+    }
+  }
+  return { files, refSpec };
+}
+function getFileDiffText(repoRoot, filePath, baseArgs, oldPath) {
+  try {
+    return runGit(repoRoot, [
+      "--literal-pathspecs",
+      "diff",
+      "--no-color",
+      "--no-textconv",
+      "--no-ext-diff",
+      "--find-renames",
+      ...baseArgs,
+      "--",
+      ...oldPath ? [oldPath] : [],
+      filePath
+    ]);
+  } catch {
+    return "";
+  }
+}
+function extractTargetGitRef(ref) {
+  if (!ref) return null;
+  if (ref.includes("...")) {
+    const right = ref.split("...")[1]?.trim();
+    return validateGitRef(right || "HEAD");
+  }
+  if (ref.includes("..")) {
+    const right = ref.split("..")[1]?.trim();
+    return validateGitRef(right || "HEAD");
+  }
+  return null;
+}
+function extractBaseGitRef(repoRoot, options = {}) {
+  if (options.staged || !options.ref) {
+    return hasCommits(repoRoot) ? "HEAD" : null;
+  }
+  const ref = validateGitRef(options.ref);
+  if (ref.includes("...")) {
+    const [leftRaw, rightRaw] = ref.split("...");
+    const left = validateGitRef(leftRaw?.trim() || "HEAD");
+    const right = validateGitRef(rightRaw?.trim() || "HEAD");
+    try {
+      return runGit(repoRoot, ["merge-base", left, right]).trim();
+    } catch {
+      return left;
+    }
+  }
+  if (ref.includes("..")) {
+    const left = validateGitRef(ref.split("..")[0]?.trim() || "HEAD");
+    return left;
+  }
+  return ref;
+}
+function readLocalFile(root, file) {
+  try {
+    const absolute = realpathSync(path8.resolve(root, file));
+    const relative = path8.relative(root, absolute);
+    if (relative === ".." || relative.startsWith(".." + path8.sep) || path8.isAbsolute(relative)) return null;
+    return readFileSync(absolute);
+  } catch {
+    return null;
+  }
+}
+function cachedReader(read) {
+  const files = /* @__PURE__ */ new Map();
+  return (path13) => {
+    const file = normalizePosixPath(path13);
+    if (!files.has(file)) files.set(file, read(file));
+    return files.get(file);
+  };
+}
+function objectReader(root, ref) {
+  return cachedReader((file) => {
+    try {
+      return runGit(root, ["cat-file", "blob", ref + ":" + file]);
+    } catch {
+      return null;
+    }
+  });
+}
+function createRepoFileReader(root, options = {}) {
+  const target = options.staged ? "" : extractTargetGitRef(options.ref);
+  if (target !== null) return objectReader(root, target);
+  return cachedReader((file) => {
+    const bytes = readLocalFile(root, file);
+    return bytes && !bytes.includes(0) ? bytes.toString("utf8") : null;
+  });
+}
+function listBlobs(root, ref) {
+  const entries = runGit(root, ref ? ["ls-tree", "-rz", "--full-tree", validateGitRef(ref), "--"] : ["ls-files", "-sz"]);
+  const blobs = /* @__PURE__ */ new Map();
+  for (const entry of entries.split("\0")) {
+    const tab = entry.indexOf("	");
+    if (tab < 0) continue;
+    const [mode, second, third] = entry.slice(0, tab).split(" ");
+    if (!mode?.startsWith("100") || !ref && third !== "0") continue;
+    const oid = ref ? third : second;
+    if (oid) blobs.set(normalizePosixPath(entry.slice(tab + 1)), oid);
+  }
+  return blobs;
+}
+var blobCache = /* @__PURE__ */ new Map();
+var cachedUnits = 0;
+function rememberBlob(id, source) {
+  const size = source?.length ?? 0;
+  if (size > 512 * 1024) return;
+  while (blobCache.size >= 16e3 || cachedUnits + size > 16 * 1024 * 1024) {
+    const first = blobCache.keys().next().value;
+    cachedUnits -= blobCache.get(first)?.length ?? 0;
+    blobCache.delete(first);
+  }
+  blobCache.set(id, source);
+  cachedUnits += size;
+}
+function readBatch(root, ids, output) {
+  let bytes;
+  try {
+    bytes = execFileSync("git", ["cat-file", "--batch"], {
+      cwd: root,
+      input: ids.join("\n") + "\n",
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+  } catch (error) {
+    if (error.code !== "ENOBUFS" || ids.length <= 1) throw error;
+    const mid = Math.floor(ids.length / 2);
+    readBatch(root, ids.slice(0, mid), output);
+    readBatch(root, ids.slice(mid), output);
+    return;
+  }
+  let start = 0;
+  for (const id of ids) {
+    const end = bytes.indexOf(10, start);
+    const [oid, type, size] = bytes.toString("ascii", start, end).split(" ");
+    const stop = end + 1 + Number(size);
+    if (oid !== id || type !== "blob" || bytes[stop] !== 10) {
+      throw new Error("Invalid Git batch output for " + id);
+    }
+    const content = bytes.subarray(end + 1, stop);
+    const source = content.includes(0) ? null : content.toString("utf8");
+    output.set(id, source);
+    rememberBlob(id, source);
+    start = stop + 1;
+  }
+}
+function batchReader(root, blobs, include) {
+  const byId = /* @__PURE__ */ new Map();
+  const wanted = /* @__PURE__ */ new Set();
+  for (const [file, id] of blobs) {
+    if (!include(file)) continue;
+    if (blobCache.has(id)) byId.set(id, blobCache.get(id));
+    else wanted.add(id);
+  }
+  const ids = [...wanted];
+  for (let i = 0; i < ids.length; i += 512) readBatch(root, ids.slice(i, i + 512), byId);
+  return (file) => byId.get(blobs.get(normalizePosixPath(file)) ?? "") ?? null;
+}
+function isAnalysisInput(file) {
+  return !!getResolverForFile(file) || /(?:^|\/)(?:package\.json|tsconfig(?:\.base)?\.json|jsconfig\.json|composer\.json|go\.mod|\.difforder\.json|pubspec\.yaml|\.luaurc|[^/]+\.project\.json)$/.test(file);
+}
+function getAnalysisSnapshot(root, options, changes) {
+  const target = options.staged ? "" : extractTargetGitRef(options.ref);
+  const tree = target === null ? null : listBlobs(root, target);
+  const allFiles = tree ? new Set(tree.keys()) : getTrackedFiles(root);
+  const readFile = tree ? batchReader(root, tree, isAnalysisInput) : createRepoFileReader(root, options);
+  const wanted = new Set(changes.filter((f) => ["D", "M", "R"].includes(f.status)).map((f) => f.oldPath ?? f.path).filter(isAnalysisInput));
+  const base = wanted.size ? extractBaseGitRef(root, options) : null;
+  const readBaseFile = base ? batchReader(root, listBlobs(root, base), (file) => wanted.has(file)) : () => null;
+  return { allFiles, readFile, readBaseFile };
+}
+
 // src/graph.ts
+import path9 from "node:path";
 function stripJsonCommentsAndTrailingCommas(raw) {
   let out = "";
   let inString = false;
@@ -1949,28 +2067,49 @@ function computeTopologicalOrder(changedFiles, graph, prioritizePatterns) {
       firstPath: members[0]
     };
   };
+  const priorities = sccs.map((_, index) => sccPriorityKey(index));
   const compareScc = (a, b) => {
-    const ka = sccPriorityKey(a);
-    const kb = sccPriorityKey(b);
-    if (ka.minPinned !== kb.minPinned) return ka.minPinned - kb.minPinned;
-    if (ka.minLayerRank !== kb.minLayerRank) return ka.minLayerRank - kb.minLayerRank;
-    if (ka.maxFanIn !== kb.maxFanIn) return kb.maxFanIn - ka.maxFanIn;
-    if (ka.totalChurn !== kb.totalChurn) return ka.totalChurn - kb.totalChurn;
-    return ka.firstPath.localeCompare(kb.firstPath);
+    const ka = priorities[a];
+    const kb = priorities[b];
+    return ka.minPinned - kb.minPinned || ka.minLayerRank - kb.minLayerRank || kb.maxFanIn - ka.maxFanIn || kb.totalChurn - ka.totalChurn || ka.firstPath.localeCompare(kb.firstPath);
   };
   const ready = [];
+  function enqueue(id) {
+    let i = ready.length;
+    while (i > 0) {
+      const parent = i - 1 >> 1;
+      if (compareScc(ready[parent], id) <= 0) break;
+      ready[i] = ready[parent];
+      i = parent;
+    }
+    ready[i] = id;
+  }
+  function dequeue() {
+    const first = ready[0];
+    const last = ready.pop();
+    if (!ready.length) return first;
+    let i = 0;
+    while (2 * i + 1 < ready.length) {
+      let child = 2 * i + 1;
+      if (child + 1 < ready.length && compareScc(ready[child + 1], ready[child]) < 0) child++;
+      if (compareScc(last, ready[child]) <= 0) break;
+      ready[i] = ready[child];
+      i = child;
+    }
+    ready[i] = last;
+    return first;
+  }
   const sccDepth = /* @__PURE__ */ new Map();
   for (let i = 0; i < sccs.length; i++) {
     sccDepth.set(i, 0);
     if ((inDegree.get(i) ?? 0) === 0) {
-      ready.push(i);
+      enqueue(i);
     }
   }
   const orderedPaths = [];
   const depthByFile = /* @__PURE__ */ new Map();
   while (ready.length > 0) {
-    ready.sort(compareScc);
-    const current = ready.shift();
+    const current = dequeue();
     const currentDepth = sccDepth.get(current) ?? 0;
     const members = [...sccs[current]].sort(compareFile);
     for (const m of members) {
@@ -1985,7 +2124,7 @@ function computeTopologicalOrder(changedFiles, graph, prioritizePatterns) {
       const deg = (inDegree.get(nextScc) ?? 1) - 1;
       inDegree.set(nextScc, deg);
       if (deg === 0) {
-        ready.push(nextScc);
+        enqueue(nextScc);
       }
     }
   }
@@ -2016,42 +2155,26 @@ function countDependencyInversions(order, internalEdges) {
   return inversions;
 }
 function computeBlastRadius(changedPaths, graph, maxDepth = 2) {
+  if (maxDepth <= 0) return [];
   const visitedDistance = /* @__PURE__ */ new Map();
   const directTriggers = /* @__PURE__ */ new Map();
-  const queue = [];
-  for (const changed of changedPaths) {
-    const directDeps = graph.dependentsMap.get(changed);
-    if (!directDeps) continue;
-    for (const dep of directDeps) {
-      if (changedPaths.has(dep)) continue;
-      let triggers = directTriggers.get(dep);
-      if (!triggers) {
-        triggers = /* @__PURE__ */ new Set();
-        directTriggers.set(dep, triggers);
-      }
-      triggers.add(changed);
-      if (!visitedDistance.has(dep)) {
-        visitedDistance.set(dep, 1);
-        queue.push({ file: dep, distance: 1, rootChanged: changed });
-      }
-    }
-  }
-  let head = 0;
-  while (head < queue.length) {
-    const { file, distance, rootChanged } = queue[head++];
-    if (distance >= maxDepth) continue;
-    const nextDeps = graph.dependentsMap.get(file);
-    if (!nextDeps) continue;
-    for (const next of nextDeps) {
-      if (changedPaths.has(next)) continue;
-      if (!visitedDistance.has(next)) {
-        visitedDistance.set(next, distance + 1);
-        const triggers = directTriggers.get(next) ?? /* @__PURE__ */ new Set();
-        triggers.add(rootChanged);
-        directTriggers.set(next, triggers);
-        queue.push({ file: next, distance: distance + 1, rootChanged });
+  let frontier = [...changedPaths];
+  for (let distance = 1; distance <= maxDepth && frontier.length; distance++) {
+    const next = [];
+    for (const file of frontier) {
+      const roots = directTriggers.get(file) ?? [file];
+      for (const dep of graph.dependentsMap.get(file) ?? []) {
+        if (changedPaths.has(dep) || (visitedDistance.get(dep) ?? distance) < distance) continue;
+        if (!visitedDistance.has(dep)) {
+          visitedDistance.set(dep, distance);
+          directTriggers.set(dep, /* @__PURE__ */ new Set());
+          next.push(dep);
+        }
+        const triggers = directTriggers.get(dep);
+        for (const root of roots) triggers.add(root);
       }
     }
+    frontier = next;
   }
   const entries = [];
   for (const [file, distance] of visitedDistance.entries()) {
@@ -2108,16 +2231,27 @@ function detectBreakingExports(params) {
     if (baseExports.length === 0) continue;
     const headExports = cf.status === "D" ? [] : graph.exportsMap.get(cf.path) ?? [];
     const headSet = new Set(headExports);
-    const removedExports = baseExports.filter((sym) => sym !== "default" && !headSet.has(sym));
+    const dependents = Array.from(graph.dependentsMap.get(cf.path) ?? []).sort();
+    const stalePath = cf.status === "R" && dependents.some((dep) => graph.importsMap.get(dep)?.some((edge) => edge.to === cf.path && edge.formerPath));
+    const removedExports = baseExports.filter((sym) => stalePath || !headSet.has(sym));
     if (removedExports.length === 0) continue;
     removedByFile.set(cf.path, removedExports);
-    const dependents = Array.from(graph.dependentsMap.get(cf.path) ?? []).sort();
     const referencedByUntouched = [];
     const referencedByChanged = [];
     for (const depFile of dependents) {
       const depContent = readHeadFile(depFile);
       if (!depContent) continue;
-      const refs = findReferencedSymbols(depContent, removedExports);
+      const edge = graph.importsMap.get(depFile)?.find((e) => e.to === cf.path);
+      const candidates = edge?.formerPath ? removedExports : removedExports.filter((s) => !headSet.has(s));
+      const resolverId = getResolverForFile(depFile)?.id;
+      let refs;
+      if (edge && (resolverId === "js-ts" || resolverId === "vue-svelte")) {
+        const source = resolverId === "vue-svelte" ? extractScriptBlocks(depContent) : depContent;
+        const imported = jsImportedNames(source, edge.specifier);
+        refs = candidates.filter((sym) => imported.has(sym));
+      } else {
+        refs = findReferencedSymbols(depContent, candidates);
+      }
       if (refs.length === 0) continue;
       if (changedSet.has(depFile)) {
         referencedByChanged.push({ file: depFile, symbols: refs });
@@ -2360,10 +2494,43 @@ function analyzeChangedFiles(params) {
     changedByPath.set(norm, normalizedInput);
     if (cf.status !== "D") {
       effectiveAllFiles.add(norm);
-    }
+    } else effectiveAllFiles.delete(norm);
+    if (cf.status === "R" && cf.oldPath) effectiveAllFiles.delete(cf.oldPath);
   }
   const graph = buildDependencyGraph(repoRoot, effectiveAllFiles, readFile);
   const normalizedChangedList = Array.from(changedByPath.values());
+  if (readBaseFile && normalizedChangedList.some((file) => file.status === "D" || file.status === "R")) {
+    const previousFiles = new Set(effectiveAllFiles);
+    const oldNames = /* @__PURE__ */ new Map();
+    const basePaths = /* @__PURE__ */ new Set();
+    for (const change of changedFiles) {
+      if (["A", "R", "C"].includes(change.status)) previousFiles.delete(change.path);
+      if (change.status === "A" || change.status === "C") continue;
+      const old = change.oldPath ?? change.path;
+      basePaths.add(old);
+      previousFiles.add(old);
+      if (change.status === "D" || change.status === "R") oldNames.set(old, change.path);
+    }
+    const previous = buildDependencyGraph(
+      repoRoot,
+      previousFiles,
+      (file) => basePaths.has(file) ? readBaseFile(file) : readFile(file)
+    );
+    for (const [old, current] of oldNames) {
+      if (!changedByPath.has(current)) continue;
+      for (const consumer of previous.dependentsMap.get(old) ?? []) {
+        if (basePaths.has(consumer) || !effectiveAllFiles.has(consumer)) continue;
+        const imports = graph.importsMap.get(consumer) ?? [];
+        const lost = previous.importsMap.get(consumer)?.find((edge) => edge.to === old);
+        if (!lost || imports.some((edge) => edge.specifier === lost.specifier)) continue;
+        imports.push({ ...lost, to: current, formerPath: old });
+        graph.importsMap.set(consumer, imports);
+        const consumers = graph.dependentsMap.get(current) ?? /* @__PURE__ */ new Set();
+        consumers.add(consumer);
+        graph.dependentsMap.set(current, consumers);
+      }
+    }
+  }
   const topo = computeTopologicalOrder(
     normalizedChangedList,
     graph,
@@ -2490,22 +2657,23 @@ function analyzeChangedFiles(params) {
   };
 }
 function analyzeDiff(options = {}) {
+  return analyzeWithConfig(options).result;
+}
+function analyzeWithConfig(options = {}) {
   const cwd = options.cwd ?? process.cwd();
   const repoRoot = getRepoRoot(cwd);
-  const trackedFiles = getTrackedFiles(repoRoot);
   const { files, refSpec } = getChangedFilesFromGit(repoRoot, options);
-  const readFile = createRepoFileReader(repoRoot, options);
-  const readBaseFile = createBaseRepoFileReader(repoRoot, options);
-  return analyzeChangedFiles({
+  const snapshot = getAnalysisSnapshot(repoRoot, options, files);
+  const config = options.config ?? loadDifforderConfig(snapshot.readFile);
+  const result = analyzeChangedFiles({
     repoRoot,
     refSpec,
     changedFiles: files,
-    allFiles: trackedFiles,
-    readFile,
-    readBaseFile,
+    ...snapshot,
     maxBlastRadiusDepth: options.maxBlastRadiusDepth,
-    config: options.config
+    config
   });
+  return { result, config };
 }
 
 // src/formatters/markdown.ts
@@ -2728,7 +2896,7 @@ function writeStepSummary(markdown) {
 }
 function loadEventPayload() {
   const eventPath = process.env.GITHUB_EVENT_PATH;
-  if (!eventPath || !existsSync2(eventPath)) {
+  if (!eventPath || !existsSync(eventPath)) {
     return {};
   }
   try {
@@ -2788,7 +2956,8 @@ async function main() {
   const baseRefOverride = getInput("base-ref");
   const includeMermaid = getBoolInput("include-mermaid", true);
   const maxBlastRadius = Number.parseInt(getInput("max-blast-radius", "15"), 10) || 15;
-  const blastDepth = Number.parseInt(getInput("blast-depth", "2"), 10) || 2;
+  const depth = Number.parseInt(getInput("blast-depth", "2"), 10);
+  const blastDepth = Number.isFinite(depth) ? Math.max(0, Math.min(5, depth)) : 2;
   const failOnCycles = getBoolInput("fail-on-cycles", false);
   const failOnBreaking = getBoolInput("fail-on-breaking", false);
   const commentMode = (getInput("comment-mode", "sticky") || "sticky").toLowerCase();

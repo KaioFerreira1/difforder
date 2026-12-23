@@ -1,6 +1,8 @@
 import path from 'node:path';
 import type { RepoDependencyGraph } from './graph.js';
 import { getResolverForFile } from './resolvers/index.js';
+import { jsImportedNames } from './resolvers/js-ts.js';
+import { extractScriptBlocks } from './resolvers/sfc.js';
 import type {
   BreakingExportAlert,
   ChangedFileInput,
@@ -62,19 +64,31 @@ export function detectBreakingExports(params: {
 
     const headExports = cf.status === 'D' ? [] : (graph.exportsMap.get(cf.path) ?? []);
     const headSet = new Set(headExports);
-    const removedExports = baseExports.filter((sym) => sym !== 'default' && !headSet.has(sym));
+    const dependents = Array.from(graph.dependentsMap.get(cf.path) ?? []).sort();
+    const stalePath = cf.status === 'R' && dependents.some((dep) =>
+      graph.importsMap.get(dep)?.some((edge) => edge.to === cf.path && edge.formerPath));
+    const removedExports = baseExports.filter((sym) => stalePath || !headSet.has(sym));
 
     if (removedExports.length === 0) continue;
     removedByFile.set(cf.path, removedExports);
 
-    const dependents = Array.from(graph.dependentsMap.get(cf.path) ?? []).sort();
     const referencedByUntouched: Array<{ file: string; symbols: string[] }> = [];
     const referencedByChanged: Array<{ file: string; symbols: string[] }> = [];
 
     for (const depFile of dependents) {
       const depContent = readHeadFile(depFile);
       if (!depContent) continue;
-      const refs = findReferencedSymbols(depContent, removedExports);
+      const edge = graph.importsMap.get(depFile)?.find((e) => e.to === cf.path);
+      const candidates = edge?.formerPath ? removedExports : removedExports.filter((s) => !headSet.has(s));
+      const resolverId = getResolverForFile(depFile)?.id;
+      let refs: string[];
+      if (edge && (resolverId === 'js-ts' || resolverId === 'vue-svelte')) {
+        const source = resolverId === 'vue-svelte' ? extractScriptBlocks(depContent) : depContent;
+        const imported = jsImportedNames(source, edge.specifier);
+        refs = candidates.filter((sym) => imported.has(sym));
+      } else {
+        refs = findReferencedSymbols(depContent, candidates);
+      }
       if (refs.length === 0) continue;
       if (changedSet.has(depFile)) {
         referencedByChanged.push({ file: depFile, symbols: refs });

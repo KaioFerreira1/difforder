@@ -43,6 +43,7 @@ export interface ParsedFileInfo {
 export interface DependencyEdge {
   from: string;
   to: string;
+  formerPath?: string;
   specifier: string;
   isTypeOnly?: boolean;
 }

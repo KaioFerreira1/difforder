@@ -222,6 +222,59 @@ function tokenizeJsTs(source: string): Token[] {
   return tokens;
 }
 
+/** Imported names are those on the exporting side of an alias. Only inspect
+ * bindings for the edge being checked, never comments or unrelated identifiers. */
+export function jsImportedNames(source: string, specifier: string): Set<string> {
+  const tokens = tokenizeJsTs(source);
+  const names = new Set<string>();
+  const namespaces = new Set<string>();
+  const bindings = (start: number, end: number, commonJs = false): void => {
+    let i = start;
+    if (tokens[i]?.value === 'type' && tokens[i + 1]?.value !== ',' && i + 1 < end) i++;
+    if (tokens[i]?.type === 'ident' && i < end) {
+      if (commonJs) namespaces.add(tokens[i]!.value);
+      else names.add('default');
+      i++;
+      if (tokens[i]?.value === ',') i++;
+    }
+    if (tokens[i]?.value === '*' && tokens[i + 1]?.value === 'as') {
+      if (tokens[i + 2]) namespaces.add(tokens[i + 2]!.value);
+      return;
+    }
+    if (tokens[i]?.value !== '{') return;
+    for (i++; i < end && tokens[i]?.value !== '}'; i++) {
+      if (tokens[i]?.value === 'type' && tokens[i + 1]?.type === 'ident' && tokens[i + 1]?.value !== 'as') i++;
+      if (tokens[i]?.type === 'ident' || tokens[i]?.type === 'string') names.add(tokens[i]!.value);
+      while (i < end && tokens[i]?.value !== ',' && tokens[i]?.value !== '}') i++;
+    }
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.type !== 'string' || token.value !== specifier) continue;
+    if (tokens[i - 1]?.value === 'from') {
+      let start = i - 2;
+      while (start >= 0 && !['import', 'export', ';'].includes(tokens[start]!.value)) start--;
+      if (start >= 0 && tokens[start]?.value !== ';') bindings(start + 1, i - 1);
+    } else if (tokens[i - 1]?.value === '(' && ['require', 'import'].includes(tokens[i - 2]?.value ?? '')) {
+      if (tokens[i + 2]?.value === '.' && tokens[i + 3]) names.add(tokens[i + 3]!.value);
+      let assign = i - 3;
+      if (tokens[assign]?.value === 'await') assign--;
+      if (tokens[assign]?.value === '=') {
+        let start = assign - 1;
+        if (tokens[start]?.value === '}') while (start > 0 && tokens[start]?.value !== '{') start--;
+        if (start >= 0) bindings(start, assign, true);
+      }
+    }
+  }
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i]!.type !== 'ident' || !namespaces.has(tokens[i]!.value)) continue;
+    const j = i + (tokens[i + 1]?.value === '?' ? 2 : 1);
+    if (tokens[j]?.value === '.' && tokens[j + 1]?.type === 'ident') names.add(tokens[j + 1]!.value);
+    if (tokens[j]?.value === '[' && tokens[j + 1]?.type === 'string') names.add(tokens[j + 1]!.value);
+  }
+  return names;
+}
+
 function addUniqueImport(
   imports: ParsedImport[],
   seen: Set<string>,
@@ -403,11 +456,8 @@ export function parseJsTsSource(source: string): ParsedFileInfo {
         let nameIdx = k + 1;
         if (tokens[nameIdx]?.value === '*') nameIdx++; // generator function*
         const nameTok = tokens[nameIdx];
-        if (nameTok?.type === 'ident') {
-          addExport(nameTok.value);
-        } else if (isDefault) {
-          addExport('default');
-        }
+        if (isDefault) addExport('default');
+        else if (nameTok?.type === 'ident') addExport(nameTok.value);
       } else if (isDefault) {
         addExport('default');
       }

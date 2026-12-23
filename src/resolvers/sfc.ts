@@ -1,7 +1,7 @@
 import type { LanguageResolver, ParsedFileInfo, ResolverContext } from '../types.js';
 import { jsTsResolver, parseJsTsSource } from './js-ts.js';
 
-function extractScriptBlocks(sfcSource: string): string {
+export function extractScriptBlocks(sfcSource: string): string {
   const blocks: string[] = [];
   const scriptRe = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
   let match: RegExpExecArray | null;
