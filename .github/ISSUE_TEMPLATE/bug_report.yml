@@ -1,0 +1,25 @@
+name: Bug Report
+description: Report a bug in difforder's CLI, graph ordering, or GitHub Action
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior or incorrect ordering.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Share sample import statements, file paths, or command run.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "difforder v0.1.0 · Node 22 · macOS / Linux / Windows"
+    validations:
+      required: true

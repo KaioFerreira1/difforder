@@ -1,0 +1,18 @@
+name: Language Support Request
+description: Request a new language import/export resolver
+labels: ["enhancement", "language-support", "good first issue"]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language / Ecosystem
+      placeholder: "e.g. Ruby, Java, Kotlin, PHP, Swift, Elixir"
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: Example import / module patterns
+      description: Share typical intra-repo import patterns and config files (e.g. pom.xml, composer.json) to resolve.
+    validations:
+      required: true
