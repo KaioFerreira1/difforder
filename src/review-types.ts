@@ -18,7 +18,44 @@ export interface RepoRefsInfo {
   presets: Array<{ id: string; label: string; ref?: string; staged?: boolean }>;
 }
 
+export interface ProjectSession {
+  branch: string;
+  range: string;
+  key: string;
+  file: string;
+  reviewed: string[];
+  total: number;
+  split: boolean;
+  wrap: boolean;
+  collapsed: boolean;
+  alpha: boolean;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  color: string;
+  icon: string;
+  pinned: boolean;
+  opened: number;
+  session?: ProjectSession;
+}
+
+export type ProjectSummary = Omit<Project, 'session'> & {
+  missing: boolean;
+  progress?: { done: number; total: number; branch: string };
+};
+
+export interface ProjectList {
+  active: string | null;
+  projects: Project[];
+}
+
 export interface LiveSettings {
+  platform?: string;
+  projectColors?: string[];
+  projectIcons?: string[];
   token: string;
   initialRepo: string | null;
   defaultScanRoot: string;

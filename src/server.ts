@@ -5,6 +5,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { AnalysisQueue } from './analysis-worker.js';
+import { ProjectApi } from './project-api.js';
+import { projectColors, projectIcons } from './projects.js';
 import { formatHtml } from './formatters/html.js';
 import { getRepoRoot } from './git.js';
 import type { AnalysisResult } from './types.js';
@@ -14,6 +16,7 @@ export type { DiscoveredRepo, RepoRefsInfo } from './review-types.js';
 
 export interface UiServerOptions {
   initialRepo?: string;
+  projectsFile?: string;
   scanRoot?: string;
   port?: number;
   open?: boolean;
@@ -315,6 +318,7 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
   }
 
   const analysis = new AnalysisQueue();
+  const projects = new ProjectApi(options.projectsFile);
   const known = new Set<string>();
   if (detectedInitialRepo) known.add(detectedInitialRepo);
   const server = http.createServer(async (req, res) => {
@@ -345,6 +349,7 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
         liveServer: {
           token,
           initialRepo: detectedInitialRepo,
+          platform: process.platform, projectColors, projectIcons,
           defaultScanRoot
         }
       });
@@ -379,6 +384,15 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
         return;
       }
 
+      if (pathname === '/api/projects' || pathname === '/api/project-status') {
+        try {
+          sendJson(res, 200, await projects.handle(req, reqUrl));
+        } catch (err) {
+          sendJson(res, 400, { error: (err as Error).message });
+        }
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/repos') {
         const rootParam = reqUrl.searchParams.get('root')?.trim() || defaultScanRoot;
         const resolvedRoot = path.resolve(rootParam);
@@ -406,7 +420,11 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
 
       if (pathname === '/api/refs' || pathname === '/api/analyze') {
         const requested = reqUrl.searchParams.get('repo')?.trim();
-        if (requested && !known.has(path.resolve(requested))) {
+        let allowed = !requested || known.has(path.resolve(requested));
+        if (!allowed && requested) {
+          try { allowed = projects.linked(path.resolve(requested)); } catch { /* unreadable store */ }
+        }
+        if (!allowed) {
           sendJson(res, 403, { error: 'Open the repository from the folder picker first.' });
           return;
         }
