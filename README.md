@@ -9,6 +9,8 @@ lists files outside the diff that depend on what changed.
 
 ![Reviewing a change to money.ts in difforder](docs/review.png)
 
+[See the same change in the light theme with a split diff](docs/review-light.png)
+
 ## Get started
 
 The CLI needs Git and Node.js 18.18 or later. Analysis runs locally with no
