@@ -11,6 +11,7 @@ const maxBytes = 128 * 1024 * 1024;
 
 interface Release {
   tag_name: string;
+  body?: string;
   draft: boolean;
   prerelease: boolean;
   assets: Array<{ name: string; digest: string; size: number }>;
@@ -67,19 +68,28 @@ async function getArchive(release: Release, archive: string): Promise<Buffer> {
   return contents;
 }
 
-export async function update(current: string, checkOnly: boolean, managed: boolean): Promise<void> {
-  console.log(`Installed: v${current}`);
+export async function checkRelease() {
   const response = await download(`https://api.github.com/repos/${repo}/releases/latest`, 12000);
-  if (response.status === 404) {
-    console.log('No public stable release is available on GitHub yet.');
-    return;
-  }
+  if (response.status === 404) return null;
   if (!response.ok) throw new Error(`GitHub release check failed (HTTP ${response.status}). Try again later.`);
   const release = await response.json() as Release;
   if (release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name)) {
     throw new Error('GitHub did not return a stable vX.Y.Z release.');
   }
+  return release;
+}
+
+export async function update(current: string, checkOnly: boolean, managed: boolean): Promise<void> {
+  console.log(`Installed: v${current}`);
+  const release = await checkRelease();
+  if (!release) {
+    console.log('No public stable release is available on GitHub yet.');
+    return;
+  }
   const version = release.tag_name.slice(1);
+  if (process.env.DIFFORDER_EXPECT_RELEASE && version !== process.env.DIFFORDER_EXPECT_RELEASE) {
+    throw new Error('Release changed. Check for updates again.');
+  }
   const newer = isNewerVersion(current, version);
   console.log(`Latest stable release: v${version}`);
   if (!newer) {

@@ -8,7 +8,7 @@ import type { ProjectList } from './review-types.js';
 
 const run = promisify(execFile);
 
-async function readAction(req: IncomingMessage): Promise<Record<string, unknown>> {
+export async function readAction(req: IncomingMessage): Promise<Record<string, unknown>> {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new Error('Expected JSON.');
   const chunks: Buffer[] = [];
   let size = 0;
@@ -29,6 +29,8 @@ export class ProjectApi {
   constructor(file?: string) {
     this.store = new ProjectStore(file);
   }
+
+  requireProject(id: string) { this.store.find(id); }
 
   linked(folder: string) {
     return this.store.read().projects.some((item) => item.path === folder && hasGit(item));

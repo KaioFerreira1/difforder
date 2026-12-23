@@ -97,7 +97,7 @@ export async function getRunningDaemon(): Promise<DaemonState | null> {
   return { ...state, trayPid: health.trayPid };
 }
 
-function openUrl(url: string): void {
+export function openUrl(url: string): void {
   try {
     if (process.platform === 'win32') {
       execFile('cmd', ['/c', 'start', '', url], { windowsHide: true }, () => {});

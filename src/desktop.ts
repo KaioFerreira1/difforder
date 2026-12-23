@@ -5,9 +5,11 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { startDaemon, stopDaemon } from './daemon.js';
+import { settingsCommand, settingsHelp } from './settings.js';
 import { update } from './update.js';
 
 const topics = new Map([
+  ['settings', settingsHelp],
   ['help', 'difforder help [command]\nList commands or show the usage of one command.'],
   ['ui', 'difforder ui [--cwd PATH] [--port N] [--no-open] [--daemon]\nOpen a local review. Press Ctrl+C to stop a foreground session.'],
   ['daemon', 'difforder daemon <start|open|status|stop> [--no-open] [--port N] [--cwd PATH]\nStart or reopen the browser, inspect the local server or stop it until the next login.'],
@@ -31,10 +33,11 @@ export function hasTopic(topic: string): boolean {
 }
 
 export function isDesktopCommand(command: string): boolean {
-  return ['doctor', 'restart', 'startup', 'update', 'uninstall'].includes(command);
+  return ['settings', 'doctor', 'restart', 'startup', 'update', 'uninstall'].includes(command);
 }
 
 export async function desktopCommand(command: string, args: string[], version: string): Promise<void> {
+  if (command === 'settings') return settingsCommand(args);
   const valid = command === 'startup'
     ? args.length === 1 && ['on', 'off'].includes(args[0]!)
     : !args.length || (args.length === 1 && (

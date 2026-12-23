@@ -55,6 +55,10 @@ export interface ProjectList {
 }
 
 export interface LiveSettings {
+  preferences?: import('./preferences.js').Preferences;
+  managed?: boolean;
+  version?: string;
+  startup?: boolean;
   platform?: string;
   projectColors?: string[];
   projectIcons?: string[];

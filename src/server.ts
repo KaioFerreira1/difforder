@@ -5,7 +5,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { AnalysisQueue } from './analysis-worker.js';
-import { ProjectApi } from './project-api.js';
+import { ProjectApi, readAction } from './project-api.js';
+import { SettingsApi } from './settings-api.js';
 import { trayPid } from './tray.js';
 import { projectColors, projectIcons } from './projects.js';
 import { formatHtml } from './formatters/html.js';
@@ -18,6 +19,8 @@ export type { DiscoveredRepo, RepoRefsInfo } from './review-types.js';
 export interface UiServerOptions {
   initialRepo?: string;
   projectsFile?: string;
+  worker?: boolean;
+  version?: string;
   scanRoot?: string;
   port?: number;
   open?: boolean;
@@ -216,16 +219,6 @@ export function getRepoRefs(repoPath: string): RepoRefsInfo {
   if (recentCommits.length >= 6) {
     presets.push({ id: 'head5', label: 'Last 5 commits (HEAD~5..HEAD)', ref: 'HEAD~5..HEAD' });
   }
-  if (defaultBranch && currentBranch === defaultBranch && recentCommits.length >= 2) {
-    // Already covered by HEAD~1..HEAD above
-  } else if (defaultBranch && !presets.some((p) => p.ref === `${defaultBranch}...HEAD`)) {
-    presets.push({
-      id: `branch:${defaultBranch}...HEAD`,
-      label: `Compare vs ${defaultBranch} (${defaultBranch}...HEAD)`,
-      ref: `${defaultBranch}...HEAD`
-    });
-  }
-
   return {
     repo: resolved,
     dirtyCount: inspectGitRepo(resolved, true)?.dirtyCount ?? 0,
@@ -320,6 +313,7 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
 
   const analysis = new AnalysisQueue();
   const projects = new ProjectApi(options.projectsFile);
+  const prefs = new SettingsApi(projects, options.version ?? 'dev', options.worker, options.projectsFile);
   const known = new Set<string>();
   if (detectedInitialRepo) known.add(detectedInitialRepo);
   const server = http.createServer(async (req, res) => {
@@ -346,9 +340,16 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
     const pathname = reqUrl.pathname;
 
     if (req.method === 'GET' && pathname === '/') {
+      let profile;
+      try { profile = prefs.initial(); }
+      catch (error) {
+        sendJson(res, 500, { error: (error as Error).message });
+        return;
+      }
       const html = formatHtml(emptyAnalysisPlaceholder(detectedInitialRepo ?? defaultScanRoot), {
         liveServer: {
           token,
+          ...profile,
           initialRepo: detectedInitialRepo,
           platform: process.platform, projectColors, projectIcons,
           defaultScanRoot
@@ -361,7 +362,7 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy':
-          `default-src 'none'; script-src 'sha256-${hash}'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
+          `default-src 'none'; script-src 'sha256-${hash}'; connect-src 'self'; font-src data:; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
       });
       res.end(html);
       return;
@@ -386,6 +387,12 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
         return;
       }
 
+      if (pathname === '/api/settings' && req.method === 'POST') {
+        try { sendJson(res, 200, await prefs.handle(await readAction(req))); }
+        catch (error) { sendJson(res, 400, { error: (error as Error).message }); }
+        return;
+      }
+
       if (pathname === '/api/projects' || pathname === '/api/project-status') {
         try {
           const controller = new AbortController();
@@ -407,7 +414,8 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
           sendJson(res, 400, { error: `Directory not found: ${resolvedRoot}` });
           return;
         }
-        const repos = discoverGitRepos(resolvedRoot, 2, 60);
+        const depth = Number(reqUrl.searchParams.get('depth') ?? 2);
+        const repos = discoverGitRepos(resolvedRoot, Number.isInteger(depth) && depth >= 0 && depth <= 4 ? depth : 2, 60);
         // Ensure initialRepo is always included if valid
         if (detectedInitialRepo && resolvedRoot === defaultScanRoot) {
           const existsInList = repos.some(
@@ -519,11 +527,16 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
     openBrowserUrl(url);
   }
 
+  const idle = prefs.managed ? setInterval(() => {
+    try { if (prefs.idle()) process.emit('SIGTERM', 'SIGTERM'); }
+    catch { /* Keep serving if preferences are temporarily unavailable. */ }
+  }, 15000).unref() : undefined;
   return {
     url,
     port: actualPort,
     token,
     close: async () => {
+      clearInterval(idle);
       projects.picker.cancel();
       await analysis.close();
       await new Promise<void>((resolve, reject) => {

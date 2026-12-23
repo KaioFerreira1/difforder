@@ -7,6 +7,7 @@ import { commandHelp, desktopCommand, hasTopic, isDesktopCommand } from './deskt
 import {
   clearDaemonState,
   getRunningDaemon,
+  openUrl,
   claimDaemonState,
   startDaemon,
   stopDaemon
@@ -21,6 +22,7 @@ import {
 import { runGitDiffWithOrder } from './git.js';
 import { startUiServer } from './server.js';
 import { runInteractiveReview } from './tui.js';
+import { readSettings } from './settings.js';
 import { startTray } from './tray.js';
 import type { AnalysisOptions, DifforderConfig } from './types.js';
 
@@ -85,6 +87,7 @@ BACKGROUND SERVER
   restart                Restart without opening a browser
 
 INSTALLATION
+  settings               Open preferences or manage them from the CLI
   doctor                 Check the installation and server health
   startup on|off         Change automatic startup at login
   update --check         Check for a newer stable release
@@ -330,10 +333,12 @@ async function runUiCommand(parsed: ParsedCliArgs): Promise<void> {
 
   // launchd starts the worker directly so it can supervise the server.
   if (parsed.daemonWorker && await getRunningDaemon()) return;
+  const prefs = parsed.daemonWorker ? readSettings().values : {};
   const srv = await startUiServer({
+    worker: parsed.daemonWorker, version: getPackageVersion(),
     initialRepo: parsed.cwd,
     scanRoot: parsed.cwd,
-    port: parsed.port,
+    port: Number(prefs['general.port']) || parsed.port,
     open: !parsed.daemonWorker && parsed.openBrowser
   });
   if (parsed.daemonWorker) {
@@ -345,7 +350,8 @@ async function runUiCommand(parsed: ParsedCliArgs): Promise<void> {
         startedAt: new Date().toISOString()
       });
       if (!claimed) return await srv.close();
-      startTray(srv.port, getPackageVersion());
+      if (prefs['general.tray'] !== false) startTray(srv.port, getPackageVersion());
+      if (prefs['general.browser']) openUrl(srv.url);
     } catch (error) {
       await srv.close();
       throw error;
