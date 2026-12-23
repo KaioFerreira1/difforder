@@ -31,6 +31,10 @@ jobs:
       - run: npm test
       - run: npm run build
 
+      - name: Test desktop install, update and uninstall
+        if: matrix.node == 24
+        run: node scripts/test-install.mjs
+
       - name: Check local UI and standalone HTML in Chromium
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: |

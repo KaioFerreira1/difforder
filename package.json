@@ -54,6 +54,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:ui": "npm run build && node scripts/test-ui.mjs",
+    "test:install": "npm run build && node scripts/test-install.mjs",
+    "package:desktop": "npm run build && node scripts/package-desktop.mjs",
     "test:watch": "vitest",
     "bench": "npm run build && node scripts/benchmark.mjs",
     "demo": "node scripts/create-demo-repo.mjs",
