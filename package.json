@@ -1,0 +1,67 @@
+{
+  "name": "difforder",
+  "version": "0.1.0",
+  "description": "Stop reviewing pull requests in alphabetical order. Dependency-ordered git diff, blast radius, and guided PR reviews — deterministic, AST-aware, zero LLM.",
+  "keywords": [
+    "git",
+    "diff",
+    "code-review",
+    "pull-request",
+    "topological-sort",
+    "dependency-graph",
+    "ast",
+    "github-action",
+    "cli",
+    "devtools",
+    "blast-radius"
+  ],
+  "homepage": "https://github.com/KaioFerreira1/difforder#readme",
+  "bugs": {
+    "url": "https://github.com/KaioFerreira1/difforder/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KaioFerreira1/difforder.git"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Kaio Ferreira",
+    "url": "https://github.com/KaioFerreira1"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "bin": {
+    "difforder": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsc && node scripts/build-action.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "demo": "node scripts/create-demo-repo.mjs",
+    "prepublishOnly": "npm run typecheck && npm run test && npm run build"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}
