@@ -123,6 +123,9 @@ export interface ResolverContext {
   tsconfigPaths?: TsConfigPaths;
   goModulePath?: string | null;
   csharpNamespaceMap?: Map<string, string[]>;
+  jvmPackageMap?: Map<string, string[]>;
+  phpPsr4Map?: Map<string, string>;
+  phpNamespaceMap?: Map<string, string[]>;
   workspacePackages?: Map<string, string>;
 }
 

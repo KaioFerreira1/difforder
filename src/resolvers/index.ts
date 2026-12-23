@@ -3,15 +3,23 @@ import type { LanguageResolver } from '../types.js';
 import { csharpResolver } from './csharp.js';
 import { goResolver } from './go.js';
 import { jsTsResolver } from './js-ts.js';
+import { jvmResolver } from './jvm.js';
+import { phpResolver } from './php.js';
 import { pythonResolver } from './python.js';
+import { rubyResolver } from './ruby.js';
 import { rustResolver } from './rust.js';
+import { sfcResolver } from './sfc.js';
 
 export const BUILTIN_RESOLVERS: readonly LanguageResolver[] = [
   jsTsResolver,
+  sfcResolver,
   pythonResolver,
   goResolver,
   rustResolver,
-  csharpResolver
+  csharpResolver,
+  jvmResolver,
+  rubyResolver,
+  phpResolver
 ];
 
 const EXTENSION_MAP = new Map<string, LanguageResolver>();
@@ -28,8 +36,12 @@ export function getResolverForFile(filePath: string): LanguageResolver | null {
 
 export {
   jsTsResolver,
+  sfcResolver,
   pythonResolver,
   goResolver,
   rustResolver,
-  csharpResolver
+  csharpResolver,
+  jvmResolver,
+  rubyResolver,
+  phpResolver
 };

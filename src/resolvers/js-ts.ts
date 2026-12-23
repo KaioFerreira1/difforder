@@ -33,6 +33,8 @@ const RESOLUTION_EXTENSIONS = [
   '.jsx',
   '.mjs',
   '.cjs',
+  '.vue',
+  '.svelte',
   '.json'
 ];
 

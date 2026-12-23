@@ -2,6 +2,8 @@ import path from 'node:path';
 import { classifyLayer, getLayerRank, normalizePosixPath } from './layers.js';
 import { extractCSharpNamespace } from './resolvers/csharp.js';
 import { getResolverForFile } from './resolvers/index.js';
+import { extractJvmPackage } from './resolvers/jvm.js';
+import { extractPhpNamespace } from './resolvers/php.js';
 import type {
   BlastRadiusEntry,
   ChangedFileInput,
@@ -167,6 +169,77 @@ export function buildCSharpNamespaceMap(
   return map;
 }
 
+export function buildJvmPackageMap(
+  allFiles: Set<string>,
+  readFile: (relPath: string) => string | null
+): Map<string, string[]> | undefined {
+  const jvmFiles = Array.from(allFiles).filter(
+    (f) => f.endsWith('.java') || f.endsWith('.kt') || f.endsWith('.kts')
+  );
+  if (jvmFiles.length === 0) return undefined;
+
+  const map = new Map<string, string[]>();
+  for (const file of jvmFiles) {
+    const content = readFile(file);
+    if (!content) continue;
+    const pkg = extractJvmPackage(content);
+    if (!pkg) continue;
+    const list = map.get(pkg) ?? [];
+    list.push(file);
+    map.set(pkg, list);
+  }
+  return map;
+}
+
+export function loadPhpPsr4Map(
+  allFiles: Set<string>,
+  readFile: (relPath: string) => string | null
+): Map<string, string> | undefined {
+  if (!allFiles.has('composer.json')) return undefined;
+  const raw = readFile('composer.json');
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as {
+      autoload?: { 'psr-4'?: Record<string, string | string[]> };
+      'autoload-dev'?: { 'psr-4'?: Record<string, string | string[]> };
+    };
+    const map = new Map<string, string>();
+    const sections = [parsed.autoload?.['psr-4'], parsed['autoload-dev']?.['psr-4']];
+    for (const section of sections) {
+      if (!section) continue;
+      for (const [prefix, dirVal] of Object.entries(section)) {
+        const dir = Array.isArray(dirVal) ? dirVal[0] : dirVal;
+        if (typeof dir === 'string') {
+          map.set(prefix, normalizePosixPath(dir));
+        }
+      }
+    }
+    return map.size > 0 ? map : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function buildPhpNamespaceMap(
+  allFiles: Set<string>,
+  readFile: (relPath: string) => string | null
+): Map<string, string[]> | undefined {
+  const phpFiles = Array.from(allFiles).filter((f) => f.endsWith('.php'));
+  if (phpFiles.length === 0) return undefined;
+
+  const map = new Map<string, string[]>();
+  for (const file of phpFiles) {
+    const content = readFile(file);
+    if (!content) continue;
+    const ns = extractPhpNamespace(content);
+    if (!ns) continue;
+    const list = map.get(ns) ?? [];
+    list.push(file);
+    map.set(ns, list);
+  }
+  return map;
+}
+
 export function buildDependencyGraph(
   repoRoot: string,
   allFiles: Set<string>,
@@ -184,7 +257,10 @@ export function buildDependencyGraph(
     tsconfigPaths: loadTsConfigPaths(allFiles, readFile),
     goModulePath: loadGoModulePath(allFiles, readFile),
     workspacePackages: loadWorkspacePackages(allFiles, readFile),
-    csharpNamespaceMap: buildCSharpNamespaceMap(allFiles, readFile)
+    csharpNamespaceMap: buildCSharpNamespaceMap(allFiles, readFile),
+    jvmPackageMap: buildJvmPackageMap(allFiles, readFile),
+    phpPsr4Map: loadPhpPsr4Map(allFiles, readFile),
+    phpNamespaceMap: buildPhpNamespaceMap(allFiles, readFile)
   };
 
   for (const file of allFiles) {

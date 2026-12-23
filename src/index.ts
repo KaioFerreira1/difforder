@@ -40,8 +40,12 @@ export {
   getResolverForFile,
   goResolver,
   jsTsResolver,
+  jvmResolver,
+  phpResolver,
   pythonResolver,
-  rustResolver
+  rubyResolver,
+  rustResolver,
+  sfcResolver
 } from './resolvers/index.js';
 export type {
   AnalysisOptions,
