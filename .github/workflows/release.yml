@@ -10,7 +10,33 @@ permissions:
   id-token: write
 
 jobs:
+  desktop:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run package:native
+      - run: node scripts/test-native.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            difforder-win32-*.tar.gz
+            difforder-darwin-*.tar.gz
+          if-no-files-found: error
+
   release:
+    needs: desktop
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,6 +56,11 @@ jobs:
       - run: node scripts/test-install.mjs
       - run: node scripts/package-desktop.mjs
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+
       - name: Publish to npm
         run: |
           if [ -n "$NPM_TOKEN" ]; then
@@ -46,5 +77,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: difforder-desktop.tar.gz
+          files: difforder-*.tar.gz
           fail_on_unmatched_files: true

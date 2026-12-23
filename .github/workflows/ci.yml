@@ -35,6 +35,13 @@ jobs:
         if: matrix.node == 24
         run: node scripts/test-install.mjs
 
+      - name: Build and test the standalone desktop archive
+        if: matrix.node == 24 && matrix.os != 'ubuntu-latest'
+        run: |
+          node scripts/build-native.mjs
+          node scripts/package-desktop.mjs --native
+          node scripts/test-native.mjs
+
       - name: Check local UI and standalone HTML in Chromium
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: |
