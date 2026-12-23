@@ -140,6 +140,19 @@ export function formatTerminal(
     );
   }
 
+  if (result.breakingExports.length > 0) {
+    lines.push('');
+    lines.push(`${c.bold}${c.red}⚠ BREAKING EXPORT REMOVALS (${result.breakingExports.length})${c.reset}`);
+    for (const alert of result.breakingExports) {
+      const syms = alert.removedExports.join(', ');
+      const targets = alert.referencedByUntouched.map((u) => u.file).join(', ');
+      lines.push(
+        `  ${c.red}✖${c.reset} ${c.bold}${alert.file}${c.reset} removed ${c.red}${syms}${c.reset}`
+      );
+      lines.push(`    ${c.dim}still referenced by untouched:${c.reset} ${c.yellow}${targets}${c.reset}`);
+    }
+  }
+
   lines.push(`${c.gray}${'─'.repeat(72)}${c.reset}`);
 
   const highImpactSet = new Set(result.highImpactFiles);
@@ -158,6 +171,9 @@ export function formatTerminal(
       const layerTag = `[${colorForLayer(step.layer, c)}]`;
 
       const badges: string[] = [];
+      if (step.removedExports.length > 0) {
+        badges.push(`${c.red}✖ -${step.removedExports.length} export${step.removedExports.length > 1 ? 's' : ''}${c.reset}`);
+      }
       if (highImpactSet.has(step.path)) {
         badges.push(`${c.yellow}★ high-impact${c.reset}`);
       }
@@ -219,10 +235,23 @@ export function formatTerminal(
     }
   }
 
+  const notableRisks = result.risks.filter((r) => r.kind !== 'breaking-export' && r.kind !== 'circular-dep');
+  if (notableRisks.length > 0) {
+    lines.push('');
+    lines.push(`${c.bold}Review Risk Signals (${notableRisks.length})${c.reset}`);
+    for (const risk of notableRisks.slice(0, 8)) {
+      const sevColor =
+        risk.severity === 'high' ? c.red : risk.severity === 'medium' ? c.yellow : c.dim;
+      lines.push(
+        `  ${sevColor}[${risk.severity.toUpperCase()}]${c.reset} ${risk.file} — ${risk.message}`
+      );
+    }
+  }
+
   lines.push('');
   lines.push(`${c.gray}${'─'.repeat(72)}${c.reset}`);
   lines.push(
-    `${c.dim}Tip: run ${c.reset}${c.cyan}difforder diff${c.reset}${c.dim} to open git diff in this order, or ${c.reset}${c.cyan}difforder --html${c.reset}${c.dim} for an interactive tour.${c.reset}`
+    `${c.dim}Tip: run ${c.reset}${c.cyan}difforder review${c.reset}${c.dim} for interactive TUI, ${c.reset}${c.cyan}difforder diff${c.reset}${c.dim} for ordered git diff, or ${c.reset}${c.cyan}difforder --html${c.reset}${c.dim}.${c.reset}`
   );
   lines.push('');
 

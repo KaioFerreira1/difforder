@@ -144,6 +144,21 @@ export function formatMarkdown(
   );
   lines.push('');
 
+  if (result.breakingExports.length > 0) {
+    lines.push('> [!WARNING]');
+    lines.push(
+      `> **Potential Breaking Export Removal:** ${result.breakingExports.length} changed ${
+        result.breakingExports.length === 1 ? 'file removed an export' : 'files removed exports'
+      } still referenced by untouched files:`
+    );
+    for (const alert of result.breakingExports) {
+      const syms = alert.removedExports.map((s) => `\`${s}\``).join(', ');
+      const targets = alert.referencedByUntouched.map((u) => `\`${u.file}\``).join(', ');
+      lines.push(`> - \`${alert.file}\` removed ${syms} → still referenced in ${targets}`);
+    }
+    lines.push('');
+  }
+
   if (result.cycles.length > 0) {
     lines.push(
       `> **Note:** Detected **${result.cycles.length}** circular dependency ${
@@ -210,6 +225,23 @@ export function formatMarkdown(
       lines.push(
         `| _… and ${result.blastRadius.length - maxBlastRadius} more_ | | |`
       );
+    }
+    lines.push('');
+    lines.push('</details>');
+    lines.push('');
+  }
+
+  const notableRisks = result.risks.filter(
+    (r) => r.kind !== 'breaking-export' && r.kind !== 'circular-dep'
+  );
+  if (notableRisks.length > 0) {
+    lines.push('<details>');
+    lines.push(
+      `<summary><strong>Review Risk Signals (${notableRisks.length})</strong></summary>`
+    );
+    lines.push('');
+    for (const risk of notableRisks.slice(0, 12)) {
+      lines.push(`- **${risk.severity.toUpperCase()}** \`${risk.file}\` — ${risk.message}`);
     }
     lines.push('');
     lines.push('</details>');
