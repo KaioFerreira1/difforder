@@ -75,11 +75,14 @@ try {
   assert.equal(picks, 2);
   assert.ok(existsSync(plain));
   for (const name of ['Design system', 'Gateway', 'Dashboard', 'Checkout']) await add(name);
-  await page.selectOption('#refSelect', 'working');
+  await click('#refSelect');
+  await click('#refSelectOptions [data-value="working"]');
   await page.waitForSelector('table.diff');
   await click('#viewSplit');
   await click('#markBtn');
   await click('#nextBtn');
+  await click('#sort');
+  await click('#sortOptions [data-value=alpha]');
   const selected = await page.innerText('#filename strong');
   await page.keyboard.press('Control+p');
   await more('Checkout');
@@ -100,9 +103,11 @@ try {
   assert.equal(await page.locator('.project-row').count(), 1);
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#repoLabel').textContent === 'Gateway');
-  await page.selectOption('#refSelect', 'working');
+  await click('#refSelect');
+  await click('#refSelectOptions [data-value="working"]');
   await page.waitForSelector('table.diff');
   await click('#viewUnified');
+  assert.equal(await page.locator('#sort').getAttribute('value'), 'topo');
   await click('#repoSelect');
   await row('Checkout API').locator('.project-open').click();
   await page.waitForSelector('table.split');
@@ -113,6 +118,9 @@ try {
   await page.waitForSelector('table.split');
   assert.equal(await page.innerText('#filename strong'), selected);
   assert.match(await page.innerText('#progressText'), /1/);
+  assert.equal(await page.locator('#sort').getAttribute('value'), 'alpha');
+  assert.equal(await page.locator('#refSelect').getAttribute('value'), 'working');
+  await page.keyboard.press('t');
   await click('#repoSelect');
   await page.waitForFunction(() => document.querySelectorAll('.change-count').length === 3);
   if (process.argv.includes('--screenshots')) {

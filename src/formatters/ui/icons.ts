@@ -1,5 +1,8 @@
 // Inline geometry keeps offline reports independent of icon fonts and CDNs.
 const paths = {
+  alphabet: 'M3 11l3.5-8L10 11M4 9h5m-6 5h7l-7 7h7M17 4v16m-4-4 4 4 4-4',
+  commit: 'M2 12h5m10 0h5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0',
+  compare: 'M5 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5v7a3 3 0 0 0 3 3h3m-3-3 3 3-3 3M19 16a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5V9a3 3 0 0 0-3-3h-3m3 3-3-3 3-3',
   folderPlus: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M12 10v7M8.5 13.5h7',
   more: 'M5 12h.3M12 12h.3M19 12h.3',
   pin: 'M9 3h9l-2 7 4 4v1H5v-1l4-4zM12.5 15v6',

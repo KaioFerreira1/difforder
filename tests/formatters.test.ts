@@ -86,8 +86,10 @@ describe('formatters', () => {
     const html = formatHtml(result);
 
     expect(html).toContain('<!DOCTYPE html>');
-    expect(html).toContain('Topological Order');
-    expect(html).toContain('Alphabetical (A→Z)');
+    expect(html).toContain('Dependency order');
+    expect(html).toContain('Alphabetical');
+    expect(html).toContain('role="listbox"');
+    expect(html).not.toMatch(/<(select|datalist)\b/);
     // Must escape `</script>` inside embedded JSON data so it cannot break out of script tag
     expect(html).not.toContain('</script><img');
     expect(html).toContain('\\u003c/script\\u003e');

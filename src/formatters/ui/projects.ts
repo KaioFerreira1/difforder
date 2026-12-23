@@ -54,10 +54,7 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
     input.value = '';
   }
   function position() {
-    const r = trigger.getBoundingClientRect();
-    panel.style.left = Math.max(8, Math.min(r.left, innerWidth - panel.offsetWidth - 8)) + 'px';
-    panel.style.top = (r.bottom + 8) + 'px';
-    panel.style.maxHeight = Math.max(120, innerHeight - r.bottom - 22) + 'px';
+    if (!panel.hidden) ui.menus.position(panel, trigger);
   }
   function metadata(p: ProjectSummary) {
     const state = status.get(p.id);
@@ -245,7 +242,8 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
           const button = document.createElement('button');
           button.type = 'button';
           button.title = repo.path;
-          button.innerHTML = i('folder') + '<strong>' + esc(repo.name) + '</strong><small>' + esc(repo.branch) + '</small>' + i('plus',14);
+          button.innerHTML = `${i('folder',17)}<span class="choice-text"><strong>${esc(repo.name)}</strong>
+            <small>${i('branch',12)}${esc(repo.branch || 'HEAD')}</small></span>${i('plus',15)}`;
           button.onclick = () => void add(repo.path).catch(formError);
           results.append(button);
         }
@@ -361,7 +359,8 @@ export function projectPicker(settings: LiveSettings, ui: LiveHandlers,
   get('addByPath').onclick = () => folderDialog();
   get('manageProjects').onclick = () => { manage = !manage; render(); };
   trigger.onclick = () => panel.hidden ? void show() : close();
-  window.addEventListener('resize', () => { if (!panel.hidden) position(); });
+  window.addEventListener('resize', position);
+  window.visualViewport?.addEventListener('resize', position);
   document.addEventListener('pointerdown', (event) => {
     const node = event.target as Node;
     if (!panel.hidden && !panel.contains(node) && !trigger.contains(node)) close();

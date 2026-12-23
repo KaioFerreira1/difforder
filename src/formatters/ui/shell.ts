@@ -11,10 +11,16 @@ const mark = `<svg class="mark" aria-hidden="true" width="28" height="28" viewBo
 
 export function shell(live: boolean): string {
   const shortcuts = [
-    ['Next / previous file', 'J', 'K'], ['Mark reviewed', 'X'], ['Find a file', '/'],
-    ['Switch sort order', 'T'], ['Unified / split diff', 'S'], ['Wrap lines', 'W'],
-    ['Toggle graph', 'G'], ['Focus mode', 'F'], ...(live ? [['Refresh analysis', 'R'], ['Switch project', 'Ctrl / ⌘', 'P']] : []),
-    ['Keyboard shortcuts', '?'], ['Close panel', 'Esc']
+    { name: 'Review', icon: 'list', keys: [
+      ['Next / previous file', 'J', 'K'], ['Mark reviewed', 'X'], ['Find a file', '/'], ['Switch sort order', 'T']
+    ] },
+    { name: 'View', icon: 'split', keys: [
+      ['Unified / split diff', 'S'], ['Wrap lines', 'W'], ['Toggle graph', 'G'], ['Focus mode', 'F']
+    ] },
+    { name: 'Workspace', icon: 'terminal', keys: [
+      ...(live ? [['Refresh analysis', 'R'], ['Switch project', 'Ctrl / ⌘', 'P']] : []),
+      ['Keyboard shortcuts', '?'], ['Close panel', 'Esc']
+    ] }
   ];
   return `${iconSheet}
   <header class="appbar">
@@ -23,8 +29,8 @@ export function shell(live: boolean): string {
       ${live ? `<button id="repoSelect" class="picker repo" aria-haspopup="dialog" aria-controls="projects" aria-expanded="false" title="Switch project (Ctrl+P)">
           <span id="repoIcon">${i('folder')}</span><span id="repoLabel">Choose project</span>${i('down',13)}
         </button>
-        <section id="projects" role="dialog" aria-label="Projects" hidden>
-          <div class="project-search">${i('search',17)}<input id="projectSearch" autocomplete="off" spellcheck="false" type="search" aria-label="Search projects" placeholder="Search projects…"><kbd>Esc</kbd></div>
+        <section id="projects" class="menu-panel" role="dialog" aria-label="Projects" hidden>
+          <div class="menu-search">${i('search',17)}<input id="projectSearch" autocomplete="off" spellcheck="false" type="search" aria-label="Search projects" placeholder="Search projects…"><kbd>Esc</kbd></div>
           <div id="projectList"></div>
           <div id="projectFooter">
             <button id="addProject">${i('folderPlus')}Add project</button>
@@ -32,8 +38,9 @@ export function shell(live: boolean): string {
             <button id="manageProjects">${i('settings')}Manage projects</button>
           </div>
         </section>
-        <label class="picker ref">${i('branch',15)}<span id="refLabel">Select range</span>${i('down',13)}
-        <select id="refSelect" aria-label="Select diff range"></select></label>
+        <button class="picker ref" id="refSelect" aria-label="Select diff range" disabled>
+          ${i('branch',15)}<span id="refLabel">Select range</span>${i('down',13)}
+        </button>
         ${tool('refreshLiveBtn','refresh','Refresh analysis (R)')}
         ${tool('openRepo','folderPlus','Add project')}` :
         `<span class="picker repo">${i('folder')}<span id="repoLabel"></span></span>
@@ -57,11 +64,9 @@ export function shell(live: boolean): string {
     <aside id="queue" aria-label="Review queue">
       <div class="sidebar-top">
         <div class="queue-title"><h2>Review queue</h2>
-          <label class="picker sort">${i('sort',15)}<span id="sortLabel">Dependency</span>${i('down',12)}
-            <select id="sort" aria-label="Sort files">
-              <option value="topo">Topological Order</option><option value="alpha">Alphabetical (A→Z)</option>
-            </select>
-          </label>
+          <button class="picker sort" id="sort" value="topo" aria-label="Sort files" title="Sort files (T)">
+            ${i('sort',15)}<span id="sortLabel">Dependency</span>${i('down',12)}
+          </button>
           ${tool('closeQueue','close','Close review queue')}
         </div>
         <label class="search">${i('search')}<input type="search" id="searchBox" aria-label="Filter files" placeholder="Filter files…" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
@@ -119,8 +124,10 @@ export function shell(live: boolean): string {
     <div class="modal-head"><h2 id="modalTitle"></h2>${tool('closeDialog','close','Close dialog')}</div>
     <div id="modalBody"></div>
   </dialog>
-  <template id="shortcuts">${shortcuts.map(([title, ...keys]) =>
-    `<div class="shortcut"><span>${title}</span>${keys.map((key) => '<kbd>' + key + '</kbd>').join('')}</div>`
+  <template id="shortcuts">${shortcuts.map((group) =>
+    `<section class="shortcut-group"><h3>${i(group.icon,15)}${group.name}</h3>${group.keys.map(([title, ...keys]) =>
+      `<div class="shortcut"><span>${title}</span>${keys.map((key) => '<kbd>' + key + '</kbd>').join('')}</div>`
+    ).join('')}</section>`
   ).join('')}</template>
   <div id="toast" role="status" hidden></div>`;
 }

@@ -1,18 +1,8 @@
 export const projectStyles = `
-#projects { position:fixed; z-index:50; width:min(358px,calc(100vw - 16px)); border-radius:15px;
-  background:color-mix(in srgb,var(--surface) 84%,var(--raised)); border:1px solid var(--border);
-  padding:6px; display:flex; flex-direction:column; box-shadow:0 0 0 1px #0001,var(--shadow);
-  animation:project-in .13s ease-out; transform-origin:top left; overflow:hidden }
-@keyframes project-in { from { opacity:0; transform:translateY(-4px) scale(.99) } }
-#repoSelect[aria-expanded=true] { background:var(--hover); box-shadow:0 0 0 1px var(--border) }
-#repoSelect[aria-expanded=true]>.icon { transform:rotate(180deg) }
+#projects { width:min(358px,calc(100vw - 16px)) }
 #repoIcon { flex:none; color:var(--accent) }
 #repoIcon .icon,.project-icon .icon { color:inherit }
 #repoIcon .project-icon { background:transparent; height:18px; width:18px }
-.project-search { display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line); padding:7px 8px 11px; margin:0 4px; color:var(--muted) }
-.project-search input { flex:1; min-width:0; background:none; color:var(--ink); height:23px; outline:none; border:0 }
-.project-search input::placeholder { color:var(--muted) }
-.project-search:focus-within>.icon { color:var(--accent) }
 #projects h3 { display:flex; align-items:center; padding:13px 10px 6px; gap:7px; letter-spacing:.09em; font-size:10px }
 #projects h3 span { font-size:11px; letter-spacing:0; font-weight:400; color:var(--soft); margin-left:auto }
 #projectList { overflow:auto; overscroll-behavior:contain; max-height:415px; min-height:0; padding:1px 0 4px }
@@ -67,6 +57,9 @@ export const projectStyles = `
 #scanRootInput { padding-right:40px }
 #browseProject { position:absolute; right:5px; bottom:3px; color:var(--accent) }
 #scanResults:not(:empty) { margin-top:16px; border-top:1px solid var(--line); padding-top:6px; overflow:auto; max-height:32vh }
-#scanResults button { height:38px; width:100%; justify-content:flex-start; padding:0 8px; gap:8px }
-#scanResults small { margin-left:auto; color:var(--muted); overflow:hidden; text-overflow:ellipsis }
+#scanResults button { width:100%; justify-content:flex-start; padding:7px 10px; text-align:left; gap:10px; border-radius:9px }
+#scanResults small { display:flex; gap:5px; align-items:center; font-family:var(--mono) }
+#scanResults button>.icon { color:var(--accent) }
+#scanResults button>.icon:last-child { color:var(--muted) }
+#editProject h3 { margin:15px 0 6px }
 `;

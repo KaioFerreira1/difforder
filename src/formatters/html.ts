@@ -7,9 +7,12 @@ import { shell } from './ui/shell.js';
 import { styles } from './ui/styles.js';
 import { icon } from './ui/icons.js';
 import { mount } from './ui/client.js';
+import { createMenus } from './ui/menus.js';
+import { menuStyles } from './ui/menu-styles.js';
 import { parseDiffLines, renderPatch } from './ui/diff.js';
 import { connect } from './ui/live.js';
 import { projectPicker } from './ui/projects.js';
+import { rangePicker } from './ui/ranges.js';
 import { projectStyles } from './ui/project-styles.js';
 import { drawMap } from './ui/map.js';
 
@@ -39,8 +42,8 @@ export function formatHtml(result: AnalysisResult, options: HtmlFormatOptions = 
   const payload = JSON.stringify({ ...reviewData(result), live: options.liveServer })
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
     .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-  const browser = options.liveServer ? `, ${connect}, ${projectPicker}` : '';
-  const script = `(${mount})(${icon}, ${parseDiffLines}, ${renderPatch}, ${drawMap}${browser});`;
+  const browser = options.liveServer ? `, ${connect}, ${projectPicker}, ${rangePicker}` : '';
+  const script = `(${mount})(${icon}, ${parseDiffLines}, ${renderPatch}, ${drawMap}, ${createMenus}${browser});`;
   return `<!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
@@ -48,7 +51,7 @@ export function formatHtml(result: AnalysisResult, options: HtmlFormatOptions = 
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>difforder</title>
   <link rel="icon" href="data:,">
-  <style>${styles}${options.liveServer ? projectStyles : ''}</style>
+  <style>${styles}${menuStyles}${options.liveServer ? projectStyles : ''}</style>
 </head>
 <body>
   ${shell(!!options.liveServer)}

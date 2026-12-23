@@ -2,16 +2,19 @@
 import type { OrderedStep } from '../../types.js';
 import type { ReviewData, ProjectSession } from '../../review-types.js';
 import type { projectPicker } from './projects.js';
+import type { rangePicker } from './ranges.js';
 import type { renderPatch, parseDiffLines } from './diff.js';
 import type { icon } from './icons.js';
 import type { connect } from './live.js';
+import type { createMenus } from './menus.js';
 import type { drawMap } from './map.js';
 
 // Runs in the browser. Every external value is passed explicitly because
 // file:// reports must work offline without module imports or a build server.
 export function mount(
   i: typeof icon, parse: typeof parseDiffLines, render: typeof renderPatch,
-  graph: typeof drawMap, live: typeof connect, picker?: typeof projectPicker
+  graph: typeof drawMap, menusFor: typeof createMenus, live?: typeof connect,
+  picker?: typeof projectPicker, ranges?: typeof rangePicker
 ) {
   const get = (id: string) => document.getElementById(id)!;
   const btn = (id: string) => get(id) as HTMLButtonElement;
@@ -31,7 +34,8 @@ export function mount(
   };
   const initial = JSON.parse(get('difforder-data').textContent!) as ReviewData;
   const search = get('searchBox') as HTMLInputElement;
-  const sort = get('sort') as HTMLSelectElement;
+  const sort = btn('sort');
+  const menus = menusFor(i, esc);
   const dialog = get('modal') as HTMLDialogElement;
   const pane = get('detailPane');
   const body = document.body;
@@ -90,16 +94,26 @@ export function mount(
     const kind = /^[a-z0-9]+$/.test(ext) ? ext : '';
     return `<span class="file-type ext-${kind}" aria-hidden="true">${esc(label)}</span>`;
   }
-  const jump = (file: string) => `<button class="jump" data-jump="${esc(file)}">${badge(file)}<span>${esc(file)}</span>${i('right',14)}</button>`;
+  function fileLabel(file: string) {
+    const folder = dir(file);
+    return badge(file) + `<span class="file-text"><strong>${esc(base(file))}</strong>${folder ? '<small>' + esc(folder) + '</small>' : ''}</span>`;
+  }
+  const jump = (file: string) =>
+    `<button class="jump" data-jump="${esc(file)}" title="${esc(file)}">${fileLabel(file)}${i('right',14)}</button>`;
   function affected(file?: string, only?: string) {
     return data.blastRadius.filter((item) => (!only || item.path === only) && (!file || item.directDepsChanged.includes(file)))
-      .map((item) => `<div class="outside"><div>${badge(item.path)}<code>${esc(item.path)}</code><small>${item.distance === 1 ? 'Direct' : item.distance + ' hops'}</small></div>
-        <p>Via ${item.directDepsChanged.map((dep) => `<button data-jump="${esc(dep)}">${esc(base(dep))}</button>`).join(', ')}</p></div>`).join('');
+      .map((item) => `<section class="outside">
+        <div title="${esc(item.path)}">${fileLabel(item.path)}<small>${item.distance === 1 ? 'Direct' : item.distance + ' hops'}</small></div>
+        <p>Via ${item.directDepsChanged.map((dep) =>
+          `<button data-jump="${esc(dep)}" title="${esc(dep)}">${esc(base(dep))}</button>`).join('')}</p>
+      </section>`).join('');
   }
   function showAlerts() {
     modal('Breaking exports', data.breakingExports.map((alert) =>
-      `<section class="issue">${jump(alert.file)}${alert.referencedByUntouched.map((r) =>
-        `<p><code>${esc(r.symbols.join(', '))}</code> referenced in <strong>${esc(r.file)}</strong></p>`).join('')}</section>`
+      `<section class="issue">${jump(alert.file)}
+        <h3>Referenced by</h3>${alert.referencedByUntouched.map((r) =>
+          `<div class="reference" title="${esc(r.file)}">${fileLabel(r.file)}<code>${esc(r.symbols.join(', '))}</code></div>`
+        ).join('')}</section>`
     ).join(''));
   }
   function stats() {
@@ -136,6 +150,7 @@ export function mount(
     if (alpha) visible.sort((a, b) => a.path.localeCompare(b.path));
     if (visible.length && !visible.some((s) => s.path === current)) current = visible[0]!.path;
     get('sortLabel').textContent = alpha ? 'A → Z' : 'Dependency';
+    sort.setAttribute('aria-label', 'Sort files, ' + (alpha ? 'alphabetical' : 'dependency order'));
     const groups: Record<string, string> = {
       foundations: 'Foundations', core: 'Core logic', integration: 'Integration', verification: 'Verification', generated: 'Generated'
     };
@@ -158,8 +173,7 @@ export function mount(
         <button class="tick" data-review="${path}" aria-pressed="${done}" aria-label="Toggle reviewed for ${path}" title="Toggle reviewed">
           <span>${short(num)}</span>${i('check',14)}</button>
         <button class="file" data-jump="${path}" aria-current="${file.path === current}" title="${path}">
-          ${badge(file.path)}
-          <span class="file-text"><strong>${esc(base(file.path))}</strong>${dir(file.path) ? '<small>' + esc(dir(file.path)) + '</small>' : ''}</span>
+          ${fileLabel(file.path)}
           ${flag ? '<span class="neg" title="High risk">' + i('alert',14) + '</span>' : high.has(file.path) ? '<b class="impact-dot" title="High impact"></b>' : ''}
           <span class="status-${file.status} state">${file.status}</span>
         </button></div>`;
@@ -237,9 +251,11 @@ export function mount(
         ${outside ? '<h3>Impacted outside this diff</h3>' + outside : ''}</div>`;
     } else {
       pane.innerHTML = `<div class="info">${file.risks.map((risk) =>
-        `<section class="issue"><strong class="${risk.severity === 'high' ? 'neg' : 'warning'}">${esc(risk.severity.toUpperCase())}</strong>
-        <p>${esc(risk.message)}</p>${(risk.details ?? []).map((text) => `<p><code>${esc(text)}</code></p>`).join('')}</section>`
-      ).join('') || '<p>No risk signals detected for this file.</p>'}<p>${esc(file.reason)}</p></div>`;
+        `<section class="issue"><strong class="severity ${risk.severity === 'high' ? 'neg' : 'warning'}">
+          ${i('alert',14)}${esc(risk.severity)} risk</strong>
+          <p>${esc(risk.message)}</p>${(risk.details ?? []).map((text) => `<p><code>${esc(text)}</code></p>`).join('')}</section>`
+      ).join('') || '<div class="clear-risk">' + i('circle',17) + 'No risk signals detected for this file.</div>'}
+        <p>${esc(file.reason)}</p></div>`;
     }
     get('meta').textContent = (file.language || file.layer) + '  ·  ' + file.status + '  ·  ' + file.path;
   }
@@ -349,6 +365,8 @@ export function mount(
 
   get('closeDialog').onclick = () => dialog.close();
   dialog.onclick = (event) => {
+    // Keyboard activation has no pointer coordinates. Only dismiss on the backdrop.
+    if (event.target !== dialog || event.detail === 0) return;
     const rect = dialog.getBoundingClientRect();
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
   };
@@ -386,7 +404,14 @@ export function mount(
   get('zoomOut').onclick = () => changeZoom(zoom - .25);
   get('fit').onclick = () => changeZoom(1);
   get('showImpact').onclick = () => { impact = !impact; draw(); };
-  sort.onchange = () => redraw();
+  menus.attach(sort, {
+    title: 'Sort files', shortcut: 'T', align: 'end',
+    choices: () => [
+      { value: 'topo', icon: 'graph', label: 'Dependency order', description: 'Review dependencies first' },
+      { value: 'alpha', icon: 'alphabet', label: 'Alphabetical', description: 'File path, A to Z' }
+    ],
+    select(value) { sort.value = value; redraw(); }
+  });
   search.oninput = () => { tab = 'diff'; redraw(); };
   document.addEventListener('click', (event) => {
     const button = (event.target as Element).closest('button');
@@ -438,8 +463,9 @@ export function mount(
   });
   new ResizeObserver(() => { if (!loading) draw(); }).observe(get('canvas'));
   theme(storage.get('theme') === 'light' ? 'light' : 'dark');
-  if (initial.live && picker) changed = live(initial.live, { busy, update, modal, escape: esc, icon: i, toast, copy }, picker);
-  else {
+  if (initial.live && live && picker && ranges) {
+    changed = live(initial.live, { busy, update, modal, escape: esc, icon: i, toast, copy, menus }, picker, ranges);
+  } else {
     get('repoLabel').textContent = initial.name;
     get('refLabel').textContent = data.refSpec;
     update(initial);

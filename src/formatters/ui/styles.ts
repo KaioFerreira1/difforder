@@ -27,13 +27,12 @@ body>* { min-width:0 }
 h2,h3,strong,b { color:var(--ink); font-weight:600; margin:0 }
 h2 { font-size:14px; letter-spacing:-.02em }
 h3 { font-size:10px; line-height:16px; letter-spacing:.105em; text-transform:uppercase; color:var(--muted) }
-button,input,select,textarea { font:inherit; color:inherit }
-button,select,.picker:has(select) { cursor:pointer }
+button,input,textarea { font:inherit; color:inherit }
+button { cursor:pointer }
 button { display:inline-flex; align-items:center; justify-content:center; gap:7px; background:none; padding:0; border:0; border-radius:6px; white-space:nowrap; transition:color .13s,background .13s,border-color .13s }
-button:hover:not(:disabled),.picker:has(select):hover { color:var(--ink); background:var(--hover) }
+button:hover:not(:disabled) { color:var(--ink); background:var(--hover) }
 button:disabled { opacity:.36; cursor:default }
-button:focus-visible,.picker:focus-within,.search:focus-within,input:focus-visible,[tabindex]:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
-select { color:var(--ink); background:var(--surface) }
+button:focus-visible,.search:focus-within,input:focus-visible,[tabindex]:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
 code,kbd { font-family:var(--mono) }
 kbd { font-size:11px; line-height:17px; min-width:18px; text-align:center; padding:0 4px; border-radius:4px; border:1px solid var(--border); color:var(--muted) }
 .icon { flex-shrink:0; stroke:currentColor; fill:none; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; display:block }
@@ -52,7 +51,6 @@ kbd { font-size:11px; line-height:17px; min-width:18px; text-align:center; paddi
 .mark { color:var(--accent) }
 .context { gap:9px; min-width:0; flex:1 }
 .picker { position:relative; gap:9px; font-weight:500; border-radius:6px; min-width:0; height:32px; padding:0 7px }
-.picker select { position:absolute; opacity:0; inset:0; width:100%; height:100% }
 .picker span,.file-text>*,.node span,#meta,.filepath>* { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .picker .icon { color:var(--muted) }
 .repo { color:var(--ink); font-weight:600; max-width:30vw }
@@ -84,7 +82,7 @@ aside { background:var(--surface); border-right:1px solid var(--line) }
 .sidebar-top { padding:17px 16px 12px; border-bottom:1px solid var(--line) }
 .queue-title { justify-content:space-between; margin-bottom:14px }
 .queue-title h2 { font-size:15px }
-.sort { color:var(--muted); height:24px; gap:5px; font-size:11.5px; padding:0 3px }
+.sort { color:var(--text); height:28px; gap:5px; font-size:11.5px; padding:0 6px; background:var(--raised); border:1px solid var(--line); border-radius:8px }
 .search { color:var(--muted); background:var(--bg); height:34px; border:1px solid var(--border); border-radius:7px; padding:0 9px; gap:8px }
 .search input { width:100%; flex:1; min-width:0; font-size:12px; padding:0; border:0; background:none; color:var(--ink); outline:none }
 .search input::placeholder { color:var(--soft) }
@@ -206,18 +204,28 @@ aside { background:var(--surface); border-right:1px solid var(--line) }
 .syn-comment { color:var(--muted); font-style:italic }
 .inline-alert { padding:9px 20px; border-radius:0; width:100%; white-space:normal; text-align:left; font-size:12px; justify-content:flex-start }
 .info { padding:18px 24px; color:var(--muted) }
-.info h3,#modalBody h3 { margin:20px 0 9px }
+.info h3,#modalBody>h3 { margin:20px 0 9px }
+.info p,.issue p,.info code { overflow-wrap:anywhere }
+.info>p:first-child { margin-top:0 }
 .related { display:grid; grid-template-columns:1fr 1fr; gap:20px }
 .related>div { min-width:0 }
-.jump,.outside>div { display:flex; align-items:center; justify-content:flex-start; width:100%; gap:10px; padding:9px; color:var(--text); text-align:left }
-.jump span,.outside code,.info p,.issue p { overflow-wrap:anywhere; white-space:normal }
-.jump .icon,.outside small { margin-left:auto; flex-shrink:0; color:var(--muted) }
+.jump,.outside>div,.reference { display:flex; align-items:center; justify-content:flex-start; width:100%; gap:10px; padding:8px; border-radius:9px; color:var(--text); text-align:left }
+.jump .icon { margin-left:auto; flex-shrink:0; color:var(--muted) }
+.jump:hover .icon { color:var(--accent) }
+.outside>div>small { color:var(--blue); font-size:11px; background:color-mix(in srgb,var(--blue) 10%,transparent); border-radius:5px; padding:2px 6px }
 .symbols { display:flex; gap:5px; flex-wrap:wrap }
 .symbols code { color:var(--blue); background:var(--raised); border-radius:4px; padding:4px 7px }
-.outside p { color:var(--muted); margin:0 9px 12px; font-size:12px }
-.outside p button { color:var(--accent) }
-.issue,.outside { padding:8px 0; border-bottom:1px solid var(--line) }
-.issue code { color:var(--red) }
+.outside p { display:flex; align-items:center; flex-wrap:wrap; gap:5px; color:var(--muted); margin:0 8px 5px 39px; font-size:12px }
+.outside p button { color:var(--accent); background:var(--active); border-radius:5px; font:11px/18px var(--mono); padding:1px 6px; max-width:100%; white-space:normal; overflow-wrap:anywhere }
+.issue,.outside { padding:6px 0 }
+.issue+.issue,.outside+.outside { border-top:1px solid var(--line) }
+.issue h3 { margin:14px 8px 4px }
+.reference code { font-size:11.5px; color:var(--red); background:var(--del); padding:2px 6px; border-radius:5px; max-width:42%; overflow-wrap:anywhere }
+.issue p { margin:7px 0; color:var(--text) }
+.issue p code { font-size:12px; color:var(--muted) }
+.severity,.clear-risk { display:inline-flex; align-items:center; gap:7px; font-weight:550 }
+.severity { text-transform:uppercase; font-size:11px; letter-spacing:.055em }
+.clear-risk { color:var(--green) }
 footer { border-top:1px solid var(--line); height:32px; font-size:11.5px; color:var(--muted); padding:0 18px; gap:25px; background:var(--surface) }
 #footerHelp { gap:5px; font-size:11px; margin-right:auto }
 #footerHelp kbd { font-size:10px; min-width:14px; padding:0 3px; line-height:15px }
@@ -233,8 +241,13 @@ dialog::backdrop { background:#080b1088; backdrop-filter:blur(5px) }
 .modal-head { justify-content:space-between; border-bottom:1px solid var(--line); padding:12px 18px }
 .modal-head h2 { font-size:16px }
 #modalBody { padding:12px 20px 20px; max-height:72vh; overflow:auto }
-.shortcut { gap:6px; padding:8px 0; border-bottom:1px solid var(--line) }
+.shortcut-group h3 { display:flex; gap:8px; align-items:center; margin:4px 8px 5px }
+.shortcut-group h3 .icon { color:var(--accent) }
+.shortcut-group+.shortcut-group { border-top:1px solid var(--line); padding-top:10px; margin-top:8px }
+.shortcut { gap:5px; padding:5px 8px; border-radius:7px }
+.shortcut:hover { background:var(--hover) }
 .shortcut span { margin-right:auto }
+.shortcut kbd { padding:0 6px; min-width:22px; line-height:20px; background:var(--raised); color:var(--text); border-bottom-width:2px; border-radius:6px }
 dialog input,dialog textarea { width:100%; margin-top:10px; border:1px solid var(--border); border-radius:7px; padding:9px; background:var(--bg); font:12px var(--mono) }
 dialog textarea { height:200px }
 dialog p { color:var(--muted); margin:10px 0 16px }
