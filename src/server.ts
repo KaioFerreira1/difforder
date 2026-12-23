@@ -5,8 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { analyzeDiff } from './analyzer.js';
-import { formatHtml } from './formatters/html.js';
-import { formatMarkdown } from './formatters/markdown.js';
+import { formatHtml, reviewData } from './formatters/html.js';
 import { getRepoRoot } from './git.js';
 import type { AnalysisResult } from './types.js';
 
@@ -18,6 +17,7 @@ export interface DiscoveredRepo {
 }
 
 export interface RepoRefsInfo {
+  dirtyCount: number;
   repo: string;
   name: string;
   currentBranch: string;
@@ -239,6 +239,7 @@ export function getRepoRefs(repoPath: string): RepoRefsInfo {
 
   return {
     repo: resolved,
+    dirtyCount: inspectGitRepo(resolved, true)?.dirtyCount ?? 0,
     name: path.basename(resolved),
     currentBranch,
     defaultBranch,
@@ -434,8 +435,7 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
             includeDiffText: true,
             maxBlastRadiusDepth
           });
-          const markdown = formatMarkdown(result, { includeMermaid: true });
-          sendJson(res, 200, { result, markdown });
+          sendJson(res, 200, reviewData(result));
         } catch (err) {
           sendJson(res, 400, { error: (err as Error).message });
         }

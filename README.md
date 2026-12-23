@@ -9,6 +9,28 @@ When a PR changes 15+ files, GitHub and `git diff` sort them A to Z. You end up 
 
 No LLM calls, no network access (except when posting PR comments from the Action), and no runtime dependencies.
 
+![Review queue, dependency graph and inline breaking export warning](docs/review.png)
+
+### Reviewing changes
+
+Run `difforder ui` in a repository or open a report generated with `--html`.
+Choose a file in the queue or graph. Follow its imports in **Dependencies**,
+inspect **Risks**, or toggle **Impact** to see direct consumers outside the diff.
+The review checklist is local to the browser, repository and range. A changed
+patch resets that file's checkmark. The standalone report includes source
+patches, so share it only with people who should see the code.
+
+| Key | Action |
+| --- | --- |
+| `J` / `K` | Next / previous file |
+| `X` | Mark reviewed or unreviewed |
+| `/` | Search files |
+| `G` / `F` | Toggle the graph / focus on code |
+| `S` / `W` | Switch unified and split views / wrap lines |
+| `T` | Toggle dependency and alphabetical order |
+| `R` | Refresh live analysis |
+| `?` | Show shortcuts |
+
 ## Example output
 
 ```text
