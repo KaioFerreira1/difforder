@@ -3,6 +3,7 @@ import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeWithConfig } from './analyzer.js';
+import { commandHelp, desktopCommand, hasTopic, isDesktopCommand } from './desktop.js';
 import {
   clearDaemonState,
   getRunningDaemon,
@@ -67,16 +68,28 @@ Review changed files in dependency order and see which other files import them.
 USAGE
   difforder [ref] [options]
   difforder ui [options]
-  difforder daemon <start|stop|status|open> [options]
-  difforder diff [ref] [options] [-- <git-diff-args>]
-  difforder review [ref] [options]
+  difforder help [command]
 
-COMMANDS
-  (default)        Print the dependency-ordered guided review plan
-  ui               Start a local web UI (127.0.0.1) to pick any repo and diff range in your browser
-  daemon           Manage difforder UI as a lightweight background process (start | stop | status | open)
-  diff             Run \`git diff -O <orderfile>\` in topological order (works with delta/difftastic)
-  review           Interactive terminal walkthrough (j/k navigate, Enter view diff, x mark reviewed)
+REVIEW
+  (default)              Print the review plan for a Git diff
+  ui                     Open a local browser review on 127.0.0.1
+  diff [ref] [-- args]   Show the native Git patch in dependency order
+  review [ref]           Walk through the patch in the terminal
+
+BACKGROUND SERVER
+  daemon open            Open the browser and start the server if needed
+  daemon start           Start the server in the background
+  daemon status          Show the URL, process ID and start time
+  daemon stop            Stop the current session
+  restart                Restart without opening a browser
+
+INSTALLATION
+  doctor                 Check the installation and server health
+  startup on|off         Change automatic startup at login
+  update --check         Check for a newer stable release
+  update                 Install the latest stable release
+  uninstall              Remove the desktop installation
+  help [command]         Show this list or help for one command
 
 OPTIONS
   -s, --staged               Analyze staged changes (\`git diff --cached\`)
@@ -99,7 +112,9 @@ OPTIONS
   -h, --help                 Show help
 
 EXAMPLES
-  difforder ui
+  difforder daemon open
+  difforder help update
+  difforder ui --cwd ../my-project
   difforder main...HEAD
   difforder review main...HEAD
   difforder diff main...HEAD
@@ -349,6 +364,19 @@ async function runUiCommand(parsed: ParsedCliArgs): Promise<void> {
 export function runCli(argv: string[]): number {
   let parsed: ParsedCliArgs;
   try {
+    const [command = '', ...args] = argv;
+    if (command === 'help' || (hasTopic(command) && ['-h', '--help'].includes(args[0] ?? ''))) {
+      const topic = command === 'help' ? args[0] : command;
+      process.stdout.write(topic ? commandHelp(topic) + '\n' : getHelpText());
+      return 0;
+    }
+    if (isDesktopCommand(command)) {
+      void desktopCommand(command, args, getPackageVersion()).catch((err) => {
+        process.stderr.write(`difforder: ${(err as Error).message}\n`);
+        process.exitCode = 1;
+      });
+      return 0;
+    }
     parsed = parseCliArgs(argv);
   } catch (err) {
     process.stderr.write(`difforder: ${(err as Error).message}\n`);
