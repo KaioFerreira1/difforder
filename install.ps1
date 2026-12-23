@@ -1,66 +1,70 @@
-# difforder Windows PowerShell installer
-# Usage: irm https://raw.githubusercontent.com/KaioFerreira1/difforder/main/install.ps1 | iex
+<#
+.SYNOPSIS
+  Install or update difforder for the current Windows user.
+.EXAMPLE
+  .\install.ps1 -NoOpen
+.EXAMPLE
+  .\install.ps1 -Port 4310 -ScanRoot "$HOME\code" -NoStartup
+.EXAMPLE
+  .\install.ps1 -Status
+.EXAMPLE
+  .\install.ps1 -Uninstall
+#>
+[CmdletBinding(DefaultParameterSetName = 'Install')]
+param(
+    [Parameter(ParameterSetName = 'Install')][switch]$NoOpen,
+    [Parameter(ParameterSetName = 'Install')][switch]$NoStartup,
+    [Parameter(ParameterSetName = 'Install')][ValidateRange(0, 65535)][int]$Port,
+    [Parameter(ParameterSetName = 'Install')][ValidateNotNullOrEmpty()][string]$ScanRoot,
+    [Parameter(Mandatory, ParameterSetName = 'Status')][switch]$Status,
+    [Parameter(Mandatory, ParameterSetName = 'Uninstall')][switch]$Uninstall
+)
 
-$ErrorActionPreference = 'Stop'
+& {
+    param($requestedPort)
+    $ErrorActionPreference = 'Stop'
+    $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $node) { throw 'Install Node.js with npm from https://nodejs.org and try again.' }
+    & $node.Source -e "const [a,b]=process.versions.node.split('.').map(Number);if(a<18||(a===18&&b<18))process.exit(1)"
+    if ($LASTEXITCODE -ne 0) { throw 'difforder requires Node.js 18.18 or newer.' }
 
-$RepoUrl = 'https://github.com/KaioFerreira1/difforder.git'
-$InstallRoot = Join-Path $env:USERPROFILE '.difforder'
-$AppDir = Join-Path $InstallRoot 'app'
+    $options = @()
+    if ($Status) { $options += '--status' }
+    if ($Uninstall) { $options += '--uninstall' }
+    if ($NoOpen) { $options += '--no-open' }
+    if ($NoStartup) { $options += '--no-startup' }
+    if ($null -ne $requestedPort) { $options += @('--port', [string]$requestedPort) }
+    if ($ScanRoot) {
+        $folder = Get-Item -LiteralPath $ScanRoot
+        if (-not $folder.PSIsContainer) { throw "Expected a directory at $ScanRoot" }
+        $options += @('--scan-root', $folder.FullName)
+    }
 
-Write-Host ''
-Write-Host 'Installing difforder...' -ForegroundColor Cyan
+    $checkout = $null
+    try {
+        if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'scripts\install.mjs'))) {
+            $source = $PSScriptRoot
+        } elseif (($Status -or $Uninstall) -and (Test-Path -LiteralPath "$env:USERPROFILE\.difforder\desktop\scripts\install.mjs")) {
+            $source = "$env:USERPROFILE\.difforder\desktop"
+        } else {
+            if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { throw 'Install Git from https://git-scm.com and try again.' }
+            $tmp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+            $checkout = Join-Path $tmp ('difforder-' + [guid]::NewGuid().ToString('N'))
+            Write-Host 'Downloading difforder from GitHub...' -ForegroundColor Cyan
+            & git.exe clone --quiet --depth 1 --branch main https://github.com/KaioFerreira1/difforder.git $checkout
+            if ($LASTEXITCODE -ne 0) { throw 'Could not download difforder. Check your connection and try again.' }
+            $source = $checkout
+        }
 
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Error 'Node.js (>= 18.18) is required. Install it from https://nodejs.org and re-run.'
-  exit 1
-}
-
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-  Write-Error 'Git is required. Install it from https://git-scm.com and re-run.'
-  exit 1
-}
-
-if (-not (Test-Path $InstallRoot)) {
-  New-Item -ItemType Directory -Path $InstallRoot | Out-Null
-}
-
-if (Test-Path (Join-Path $AppDir '.git')) {
-  $Origin = git -C $AppDir remote get-url origin
-  if ($LASTEXITCODE -ne 0 -or $Origin -ne $RepoUrl) { throw "Unexpected repository in $AppDir. Leaving it untouched." }
-  Write-Host "Updating existing install in $AppDir..." -ForegroundColor DarkGray
-  git -C $AppDir pull --ff-only origin main
-  if ($LASTEXITCODE -ne 0) { throw 'Git update failed.' }
-} else {
-  if (Test-Path -LiteralPath $AppDir) { throw "Directory $AppDir already exists. Leaving it untouched." }
-  Write-Host "Cloning $RepoUrl -> $AppDir..." -ForegroundColor DarkGray
-  git clone --depth 1 $RepoUrl $AppDir
-  if ($LASTEXITCODE -ne 0) { throw 'Git clone failed.' }
-}
-
-Push-Location $AppDir
-try {
-  Write-Host 'Installing build tooling and compiling...' -ForegroundColor DarkGray
-  npm.cmd ci --silent
-  if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
-  npm.cmd run build --silent
-  if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
-  npm.cmd link --silent
-  if ($LASTEXITCODE -ne 0) { throw 'npm link failed.' }
-} finally {
-  Pop-Location
-}
-
-Write-Host ''
-Write-Host 'difforder installed!' -ForegroundColor Green
-Write-Host 'Starting local background daemon (http://127.0.0.1:4173)...' -ForegroundColor Cyan
-
-difforder.cmd daemon start
-if ($LASTEXITCODE -ne 0) { throw 'The UI could not be started.' }
-
-Write-Host ''
-Write-Host 'Commands:' -ForegroundColor White
-Write-Host '  difforder daemon status   # check background process'
-Write-Host '  difforder daemon open     # open UI in browser'
-Write-Host '  difforder daemon stop     # stop background process'
-Write-Host '  difforder main...HEAD     # CLI review order in any git repo'
-Write-Host ''
+        & $node.Source (Join-Path $source 'scripts\install.mjs') @options
+        if ($LASTEXITCODE -ne 0) { throw "difforder setup failed (exit $LASTEXITCODE)." }
+    } finally {
+        if ($checkout -and (Test-Path -LiteralPath $checkout)) {
+            $work = Get-Item -LiteralPath $checkout -Force
+            if ($work.Parent.FullName -eq (Get-Item -LiteralPath $tmp).FullName -and
+                $work.Name -match '^difforder-[a-f0-9]{32}$' -and -not ($work.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $work.FullName -Recurse -Force
+            }
+        }
+    }
+} $PSBoundParameters['Port']

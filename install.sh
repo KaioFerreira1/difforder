@@ -1,52 +1,35 @@
-#!/usr/bin/env sh
-# difforder installer for macOS & Linux
-# Usage: curl -fsSL https://raw.githubusercontent.com/KaioFerreira1/difforder/main/install.sh | sh
-
+#!/bin/sh
+# Per-user installer for macOS and Linux. Run "sh install.sh --help" for options.
 set -eu
 
-REPO_URL="https://github.com/KaioFerreira1/difforder.git"
-INSTALL_ROOT="${HOME}/.difforder"
-APP_DIR="${INSTALL_ROOT}/app"
-
-printf "\nInstalling difforder...\n"
-
-if ! command -v node >/dev/null 2>&1; then
-  printf "Error: Node.js (>= 18.18) is required. Install from https://nodejs.org\n" >&2
+if ! command -v node >/dev/null 2>&1 ||
+   ! node -e "const [a,b]=process.versions.node.split('.').map(Number);if(a<18||(a===18&&b<18))process.exit(1)"
+then
+  echo 'Install Node.js 18.18 or newer with npm from https://nodejs.org and try again.' >&2
   exit 1
 fi
+
+case "$0" in
+  */*|*.sh) source_dir=$(CDPATH= cd -P "$(dirname "$0")" && pwd) ;;
+  *) source_dir='' ;;
+esac
+if [ -n "$source_dir" ] && [ -f "$source_dir/scripts/install.mjs" ]; then
+  exec node "$source_dir/scripts/install.mjs" "$@"
+fi
+case "${1-}" in
+  --status|--uninstall)
+    if [ -f "$HOME/.difforder/desktop/scripts/install.mjs" ]; then
+      exec node "$HOME/.difforder/desktop/scripts/install.mjs" "$@"
+    fi ;;
+esac
 
 if ! command -v git >/dev/null 2>&1; then
-  printf "Error: Git is required.\n" >&2
+  echo 'Install Git from https://git-scm.com and try again.' >&2
   exit 1
 fi
-
-mkdir -p "$INSTALL_ROOT"
-
-if [ -d "$APP_DIR/.git" ]; then
-  if [ "$(git -C "$APP_DIR" remote get-url origin)" != "$REPO_URL" ]; then
-    printf "Unexpected repository in %s. Leaving it untouched.\n" "$APP_DIR" >&2
-    exit 1
-  fi
-  git -C "$APP_DIR" pull --ff-only origin main
-else
-  if [ -e "$APP_DIR" ] || [ -L "$APP_DIR" ]; then
-    printf "Directory %s already exists. Leaving it untouched.\n" "$APP_DIR" >&2
-    exit 1
-  fi
-  git clone --depth 1 "$REPO_URL" "$APP_DIR"
-fi
-
-(
-  cd "$APP_DIR"
-  npm ci --silent
-  npm run build --silent
-  npm link --silent
-)
-
-printf "\ndifforder installed!\n"
-difforder daemon start
-printf "\nCommands:\n"
-printf "  difforder daemon status   # check background process\n"
-printf "  difforder daemon open     # open UI in browser\n"
-printf "  difforder daemon stop     # stop background process\n"
-printf "  difforder main...HEAD     # CLI review order in any git repo\n\n"
+checkout=$(mktemp -d "${TMPDIR:-/tmp}/difforder.XXXXXXXX")
+trap 'rm -rf -- "$checkout"' EXIT
+trap 'exit 1' HUP INT TERM
+echo 'Downloading difforder from GitHub...'
+git clone --quiet --depth 1 --branch main https://github.com/KaioFerreira1/difforder.git "$checkout"
+node "$checkout/scripts/install.mjs" "$@"
