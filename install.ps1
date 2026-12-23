@@ -25,20 +25,27 @@ if (-not (Test-Path $InstallRoot)) {
 }
 
 if (Test-Path (Join-Path $AppDir '.git')) {
+  $Origin = git -C $AppDir remote get-url origin
+  if ($LASTEXITCODE -ne 0 -or $Origin -ne $RepoUrl) { throw "Unexpected repository in $AppDir. Leaving it untouched." }
   Write-Host "Updating existing install in $AppDir..." -ForegroundColor DarkGray
   git -C $AppDir pull --ff-only origin main
+  if ($LASTEXITCODE -ne 0) { throw 'Git update failed.' }
 } else {
-  if (Test-Path $AppDir) { Remove-Item -Recurse -Force $AppDir }
+  if (Test-Path -LiteralPath $AppDir) { throw "Directory $AppDir already exists. Leaving it untouched." }
   Write-Host "Cloning $RepoUrl -> $AppDir..." -ForegroundColor DarkGray
   git clone --depth 1 $RepoUrl $AppDir
+  if ($LASTEXITCODE -ne 0) { throw 'Git clone failed.' }
 }
 
 Push-Location $AppDir
 try {
   Write-Host 'Installing build tooling and compiling...' -ForegroundColor DarkGray
-  npm ci --silent
-  npm run build --silent
-  npm link --force --silent
+  npm.cmd ci --silent
+  if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+  npm.cmd run build --silent
+  if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+  npm.cmd link --silent
+  if ($LASTEXITCODE -ne 0) { throw 'npm link failed.' }
 } finally {
   Pop-Location
 }
@@ -47,7 +54,8 @@ Write-Host ''
 Write-Host 'difforder installed!' -ForegroundColor Green
 Write-Host 'Starting local background daemon (http://127.0.0.1:4173)...' -ForegroundColor Cyan
 
-difforder daemon start
+difforder.cmd daemon start
+if ($LASTEXITCODE -ne 0) { throw 'The UI could not be started.' }
 
 Write-Host ''
 Write-Host 'Commands:' -ForegroundColor White

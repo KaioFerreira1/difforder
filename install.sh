@@ -23,9 +23,16 @@ fi
 mkdir -p "$INSTALL_ROOT"
 
 if [ -d "$APP_DIR/.git" ]; then
+  if [ "$(git -C "$APP_DIR" remote get-url origin)" != "$REPO_URL" ]; then
+    printf "Unexpected repository in %s. Leaving it untouched.\n" "$APP_DIR" >&2
+    exit 1
+  fi
   git -C "$APP_DIR" pull --ff-only origin main
 else
-  rm -rf "$APP_DIR"
+  if [ -e "$APP_DIR" ] || [ -L "$APP_DIR" ]; then
+    printf "Directory %s already exists. Leaving it untouched.\n" "$APP_DIR" >&2
+    exit 1
+  fi
   git clone --depth 1 "$REPO_URL" "$APP_DIR"
 fi
 
@@ -33,7 +40,7 @@ fi
   cd "$APP_DIR"
   npm ci --silent
   npm run build --silent
-  npm link --force --silent
+  npm link --silent
 )
 
 printf "\ndifforder installed!\n"

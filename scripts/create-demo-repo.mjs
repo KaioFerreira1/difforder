@@ -1,13 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const demoDir = path.join(rootDir, 'demo-repo');
-
-rmSync(demoDir, { recursive: true, force: true });
+const defaultDir = path.join(rootDir, 'demo-repo');
+const demoDir = existsSync(defaultDir)
+  ? mkdtempSync(path.join(os.tmpdir(), 'difforder-demo-'))
+  : defaultDir;
 mkdirSync(demoDir, { recursive: true });
 
 function write(relPath, content) {
