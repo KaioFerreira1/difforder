@@ -42,7 +42,7 @@ and npm. It has no native menu.
 
 The installer starts the review server in the background and opens your browser.
 You can close the terminal. On Windows, look for **difforder** in the Start menu.
-At your next login the server starts without opening a tab. It listens on
+By default the server starts at login without opening a tab. It listens on
 `127.0.0.1` and tries port `4173` first. Run `difforder daemon status` for the
 actual URL if that port was busy.
 
@@ -50,6 +50,7 @@ actual URL if that port was busy.
 | --- | --- |
 | See commands and examples | `difforder help` |
 | Get help with one command | `difforder help update` |
+| Personalize the workspace | `difforder settings` |
 | Open the browser or start a stopped server | `difforder daemon open` |
 | Check the runtime, Git, CLI, login and server | `difforder doctor` |
 | Restart with saved settings | `difforder restart` |
@@ -66,7 +67,7 @@ menu bar. Open a recent project, check for updates, change startup settings,
 run diagnostics, restart the server or quit from the menu. Windows may put
 the icon under **Show hidden icons**. In Task Manager, `difforder.exe` owns the
 menu and `node.exe` runs the local server. `difforder daemon status` prints the
-process IDs. Closing a browser tab leaves the server running.
+process IDs. Closing a browser tab leaves the server running by default.
 
 ### Settings and updates
 
@@ -165,6 +166,56 @@ last project, comparison, file, patch fingerprints, sort and layout. A
 changed patch needs another review. If the checked-out branch changes,
 difforder chooses a comparison for that branch and leaves Git untouched.
 
+## Preferences
+
+Open the gear in the toolbar or run `difforder settings`. Search by name or
+choose a category. Changes apply immediately and save on this computer.
+**Project** overrides a global default for the linked folder. The reset
+arrow next to a setting removes the override.
+
+![Appearance settings with theme previews and accent colors](docs/settings.png)
+
+- **Appearance** includes six themes, seven accents, three densities and
+  four motion levels. The [code preview](docs/fonts.png) responds to font,
+  size, weight, spacing and ligature changes. Eight Latin font families are
+  bundled with their [licenses](fonts). Segoe UI, Cascadia Code and Consolas
+  use local fonts where available.
+- **Accessibility** offers [high contrast](docs/contrast.png), stronger
+  focus rings, larger controls, alternate diff colors and patterned deletions
+  in monochrome. Reduced motion follows the system by default.
+- **Editor** controls line numbers, word highlights, indentation, whitespace
+  and how many surrounding lines to keep when folding the available patch.
+- **Review** can advance after marking a file, skip reviewed files and
+  collapse lockfiles. **Graph** supports vertical layout, spacing, zoom,
+  connection highlighting and an optional minimap for large graphs.
+- **Keyboard** lets you reassign shortcuts. Press Esc to cancel recording.
+  Browsers and window managers may reserve certain combinations. The
+  [command palette](docs/palette.png) and toolbar remain available.
+
+Desktop preferences and shortcuts live in `~/.difforder/settings.json`.
+The desktop menu also opens this panel. **General** manages login, the
+preferred port, the tray and the background service. If background mode
+is off, the service stops after 90 seconds without a browser heartbeat.
+Use `difforder daemon open` to start it again. **Updates** contacts GitHub
+when requested. The optional automatic check is off by default. Installing
+an update requires confirmation.
+
+```sh
+difforder settings list
+difforder settings set appearance.theme midnight
+difforder settings set appearance.codeFont "Fira Code"
+difforder settings set accessibility.highContrast true
+difforder settings export preferences.json
+difforder settings import preferences.json
+difforder settings reset appearance.theme
+```
+
+The CLI transfers a full profile, including project overrides keyed by local
+IDs. `difforder settings reset` clears preferences and keeps the project
+library. Reload open tabs after CLI edits. The in-app export transfers global
+preferences without desktop controls, network preferences or project IDs.
+Offline reports store their own preferences in browser storage when available.
+
 ## Browser review
 
 Open the [comparison menu](docs/ranges.png) beside the project name.
@@ -187,6 +238,8 @@ should have access to the diff.
 
 | Key | Action |
 | --- | --- |
+| `Ctrl+,` / `⌘,` | Open settings |
+| `Ctrl+Shift+P` / `⌘⇧P` | Open the command palette |
 | `Ctrl+P` / `⌘P` | Switch project in the live UI |
 | `J` / `K` | Next / previous file |
 | `X` | Mark reviewed or unreviewed |

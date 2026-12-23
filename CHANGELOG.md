@@ -4,6 +4,13 @@
 
 ### Added
 
+- Settings, global defaults and per-project overrides for appearance,
+  review, editor and graph preferences. The `difforder settings` command
+  also supports listing, changing, exporting and restoring preferences.
+- A searchable command palette, customizable shortcuts, bundled fonts,
+  theme previews, motion controls, high contrast and alternate diff colors.
+- Word-level highlights, folded context, review auto-advance, vertical
+  graph layout, a minimap and desktop controls in the browser.
 - Support for C, C++, Swift, Dart, Elixir, Lua and Luau.
 - A local review server with a repository picker, custom Git ranges and
   background session controls.
@@ -39,6 +46,8 @@
 
 ### Fixed
 
+- Repositories with a single commit on their default branch now show local
+  changes instead of comparing the branch with itself.
 - Historical comparisons now read the target tree independently of the
   checked-out branch. Index comparisons no longer fall back to working files.
 - The analyzer follows stale imports after a deletion or rename. JavaScript
