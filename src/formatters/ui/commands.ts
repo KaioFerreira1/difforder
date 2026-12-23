@@ -62,17 +62,28 @@ export function commands(state: PreferenceState, i: typeof icon, escape: (value:
   input.oninput = render;
   input.onkeydown = (e) => {
     if (e.isComposing) return;
-    if (e.key === 'Enter') run(index);
-    else if (matches.length && ['ArrowDown','ArrowUp'].includes(e.key)) {
+    if (e.key === 'Enter') {
+      // Closing the dialog restores focus before the browser activates the button under it.
+      e.preventDefault();
+      e.stopPropagation();
+      run(index);
+    } else if (matches.length && ['ArrowDown','ArrowUp'].includes(e.key)) {
       e.preventDefault();
       focus((index + matches.length + (e.key === 'ArrowDown' ? 1 : -1)) % matches.length);
     }
   };
   list.onclick = (e) => run(Number((e.target as Element).closest('button')?.dataset.index));
   dialog.onclick = (e) => { if (e.target === dialog) dialog.close(); };
+  function showDialog(panel: HTMLDialogElement, trigger: string) {
+    // Deep links and shortcuts can open a dialog with no usable focus target to restore.
+    if (document.activeElement === document.body || document.activeElement?.closest('dialog:not([open])')) {
+      document.getElementById(trigger)?.focus({ preventScroll: true });
+    }
+    panel.showModal();
+  }
   function open() {
     input.value = '';
-    dialog.showModal();
+    showDialog(dialog, 'paletteBtn');
     render();
     input.focus();
   }
@@ -95,5 +106,5 @@ export function commands(state: PreferenceState, i: typeof icon, escape: (value:
       if (el) el.title = el.title.split(' (')[0] + ' (' + label(key) + ')';
     }
   }
-  return { open, binding, combo, label, refresh };
+  return { open, binding, combo, label, refresh, showDialog };
 }

@@ -274,7 +274,7 @@ export function settingsPanel(state: PreferenceState, keys: ReturnType<typeof co
     section = sections.find((s) => s.id === id)?.id || 'appearance';
     scoped = false;
     confirm = recording = search.value = '';
-    dialog.showModal();
+    keys.showDialog(dialog, 'settingsBtn');
     draw();
     if (key) {
       const control = body.querySelector<HTMLElement>('[data-setting="' + key + '"] [data-field]');

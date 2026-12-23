@@ -132,7 +132,12 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers, picker: 
     } catch (err) { fail(err, signal); }
   };
   const initial = picker(settings, handlers, (item) => void load(item), flush);
-  void initial().catch((err) => handlers.busy(err.message, true));
+  void initial().catch((err) => handlers.busy(err.message, true)).finally(() => {
+    if (location.hash === '#settings') {
+      history.replaceState(null, '', location.pathname);
+      get('settingsBtn').click();
+    }
+  });
   return (view: ReviewView) => {
     if (!project?.id || !range.value) return;
     project.session = { ...view, branch: branchName, range: range.value };

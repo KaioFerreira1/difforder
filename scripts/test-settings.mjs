@@ -59,11 +59,12 @@ try {
       await page.evaluate(() => document.fonts.ready);
       await page.locator(selector).screenshot({path:'docs/' + name + '.png', animations:'disabled'});
     };
-    await page.goto(url);
+    await page.goto(live ? url + '/#settings' : url);
     await page.waitForSelector('table.diff');
     await page.evaluate(() => document.fonts.ready);
     assert.ok(await page.evaluate(() => document.fonts.check('13px "JetBrains Mono"')));
-    await click('#settingsBtn');
+    if (!live) await click('#settingsBtn');
+    else await page.waitForSelector('#preferences [data-scope=project]');
     await shot('settings');
     assert.equal(await page.locator('select, datalist').count(),0);
     for (const theme of ['light','oled','graphite','system','midnight']) {
@@ -121,6 +122,7 @@ try {
     }
     await page.setViewportSize({width:1330,height:866});
     await press('Escape');
+    assert.equal(await page.evaluate(() => document.activeElement.id),'settingsBtn');
     await press('m');
     assert.match(await page.innerText('#progressText'),/1 \/ 2/);
     await press('Control+Shift+p');
@@ -128,6 +130,8 @@ try {
     await page.fill('#palette input','high contrast');
     await press('Enter');
     assert.equal(await root('high-contrast'),'true');
+    assert.equal(await page.locator('dialog[open]').count(),0);
+    assert.equal(await page.evaluate(() => document.activeElement.closest('dialog') === null),true);
     await press('Control+,');
     await page.waitForSelector('#preferences[open]');
     if (live) await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === 'Changes saved');

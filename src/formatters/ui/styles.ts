@@ -323,5 +323,5 @@ dialog p { color:var(--muted); margin:10px 0 16px }
   .graph-head { padding:0 6px }
 }
 @media(max-height:650px) { .map { height:155px } }
-@media(prefers-reduced-motion:reduce) { * { transition:none!important; animation:none!important } }
+@media(prefers-reduced-motion:reduce) { :root:not([data-motion]) * { transition:none!important; animation:none!important } }
 `;

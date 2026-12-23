@@ -518,15 +518,12 @@ export function mount(
   });
   new ResizeObserver(() => { if (!loading) draw(); }).observe(get('canvas'));
   keys.refresh();
-  if (location.hash === '#settings') {
-    if (initial.live) history.replaceState(null, '', location.pathname);
-    settings();
-  }
   if (initial.live && live && picker && ranges) {
     changed = live(initial.live, { busy, update, modal, escape: esc, icon: i, toast, copy, menus, state }, picker, ranges);
   } else {
     get('repoLabel').textContent = initial.name;
     get('refLabel').textContent = data.refSpec;
     update(initial);
+    if (location.hash === '#settings') settings();
   }
 }
