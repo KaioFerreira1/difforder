@@ -1,75 +1,62 @@
 # difforder
 
-**Stop reviewing pull requests in alphabetical order.**
-
-`difforder` analyzes your repository's static import graph, runs Tarjan's SCC + topological sort, and gives you a **dependency-ordered bottom-up review plan** — so you read shared types and core utilities *before* the services, UI components, and tests that depend on them.
-
-**Deterministic · AST-aware · Zero LLM · Zero runtime dependencies · Runs in <200ms**
+Orders `git diff` and pull request reviews by static import dependencies instead of alphabetical order.
 
 [![CI](https://github.com/KaioFerreira1/difforder/actions/workflows/ci.yml/badge.svg)](https://github.com/KaioFerreira1/difforder/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18.18-brightgreen.svg)](package.json)
 
----
+When a PR changes 15+ files, GitHub and `git diff` sort them A to Z. You end up reading `App.tsx` or a route handler before seeing the types and core functions it imports. `difforder` parses local imports, runs Tarjan SCC + topological sort, and orders files bottom-up: configs and types first, then core modules, services, UI, tests, and lockfiles last.
 
-## Why `difforder`?
+No LLM calls, no network access (except when posting PR comments from the Action), and no runtime dependencies.
 
-Modern pull requests — especially large refactors and AI-assisted PRs — frequently touch 15–50 files at once. GitHub and `git diff` still show them in **alphabetical order (`A → Z`)**:
+## Example output
 
 ```text
-Alphabetical order (GitHub default):          Topological order (difforder):
-  1. src/components/Checkout.tsx  ❌           1. src/types/order.ts          (foundation)
-  2. src/hooks/useCart.ts         ❌           2. src/core/pricing.ts         (imports order.ts)
-  3. src/core/pricing.ts          ❌           3. src/services/checkout.ts    (imports pricing.ts)
-  4. src/services/checkout.ts     ❌           4. src/hooks/useCart.ts        (imports checkout.ts)
-  5. src/types/order.ts                        5. src/components/Checkout.tsx (imports useCart.ts)
-  6. package-lock.json                         6. tests/checkout.test.ts      (verifies all above)
-                                               7. package-lock.json           (generated — last)
+difforder · Guided Review Order (main...HEAD)
+10 files (+84 -14) · ~5 min review · 12 alphabetical inversions → 0
 
-  ➜ 4 dependencies read backwards              ➜ 0 backwards reads + untouched blast radius
+⚠ BREAKING EXPORT REMOVALS (1)
+  ✖ src/core/money.ts removed formatMoney
+    still referenced by untouched: src/pages/AdminRevenueDashboard.tsx, src/pages/InvoicePdfPage.tsx
+────────────────────────────────────────────────────────────────────────
+
+1. Foundations, Config & Contracts
+  01. [M] src/types/billing.ts          [types]      +9 -0   ★ high-impact
+  02. [M] src/core/money.ts             [core]       +7 -1   ✖ -1 export ★ high-impact
+  03. [A] src/core/tax.ts               [core]       +9 -0
+  04. [A] src/core/coupons.ts           [core]      +10 -0
+  05. [M] src/core/pricing.ts           [core]      +13 -3
+  06. [M] src/services/checkout.service [service]    +8 -3   ★ high-impact
+  07. [M] src/api/checkout.route.ts     [service]    +3 -2
+  08. [M] src/components/CheckoutPanel  [ui]         +9 -4
+  09. [A] tests/checkout.test.ts        [test]      +10 -0
+  10. [M] package-lock.json             [generated]  +6 -1
+
+Blast Radius (3 untouched files depend on these changes)
+  • src/pages/InvoicePdfPage.tsx        (direct via money.ts, pricing.ts)
+  • src/workers/StripeWebhookWorker.ts  (direct via checkout.service.ts)
+  • src/pages/AdminRevenueDashboard.tsx (direct via money.ts)
 ```
 
----
-
-## Features
-
-- **Strict Bottom-Up Topological Order:** If file `A` imports file `B`, `B` is guaranteed to appear before `A`, with architectural layer tie-breaking (`config → types → core → service → ui → test → docs → generated`).
-- **Circular Dependency Detection (Tarjan SCC):** Real codebases have import cycles. `difforder` detects them, groups cyclic files atomically, and optionally enforces `--fail-on-cycles` in CI.
-- **Breaking Export Removal Detection (Zero LLM):** Compares exported symbols at `base` vs. `head` and warns you when a changed file removes or renames an export that *untouched* files still reference — with optional `--fail-on-breaking` CI gating.
-- **Untouched Blast Radius:** Scans the repository-wide reverse import graph to warn you which *untouched* files depend (1-hop or 2-hop) on the code you changed.
-- **Interactive Terminal Walkthrough (`difforder review`):** Zero-dependency terminal UI (`j`/`k` navigate in topological order, `Enter` opens each file's `git diff`, `x` checks off reviewed).
-- **Native `git diff -O` Integration:** `npx difforder diff main...HEAD` opens your actual `git diff` in topological order — preserving `delta`, `difftastic`, or `diff-so-fancy`.
-- **Interactive HTML Review Walkthrough (`--html`):** Self-contained single-file HTML report with a **Sugiyama layered SVG DAG + Blast Radius column**, **Unified / Split Diff toggle**, live search/risk filters, keyboard navigation (`j`/`k`/`x`/`/`), and a **1-click Topological vs. Alphabetical toggle** that highlights backwards edges in red.
-- **GitHub Action (`action.yml`):** Posts a sticky PR comment with a Mermaid dependency graph, breaking-export warnings, blast-radius table, and **clickable checklist links** (`#diff-<sha256>`) that jump straight to each file in GitHub's *Files changed* tab.
-- **11 Languages & Frameworks:** TypeScript / JavaScript (ESM `.js → .ts`, `tsconfig.json` `paths`/`baseUrl`, monorepo workspaces), **Vue**, **Svelte**, Python, Go (`go.mod`), Rust (`mod` / `crate::` / `super::`), C#, **Java**, **Kotlin**, **Ruby**, and **PHP** (`composer.json` PSR-4).
-- **Team Configuration (`.difforder.json`):** Configure `ignore` globs, `prioritize` pinned files, `blastDepth`, `failOnCycles`, and `failOnBreaking`.
-
----
-
-## Quick Start
-
-Run directly with `npx` (zero runtime dependencies, installs in under a second):
+## Usage
 
 ```bash
-# Guided review order for your current branch vs main
+# Print the reading order for the current branch vs main
 npx difforder main...HEAD
 
-# Interactive terminal walkthrough (j/k navigate, Enter views file diff, x marks reviewed)
-npx difforder review main...HEAD
-
-# Open `git diff` directly in topological order (works with delta / difftastic)
+# Open git diff directly in dependency order (preserves delta / difftastic)
 npx difforder diff main...HEAD
 
-# Fail CI if a removed export breaks an untouched file or introduces a cycle
-npx difforder main...HEAD --fail-on-breaking --fail-on-cycles
+# Interactive terminal walkthrough (j/k navigate, Enter opens file diff, x marks reviewed)
+npx difforder review main...HEAD
 
-# Review staged changes before committing
+# Check staged changes before committing
 npx difforder --staged
 
-# Generate a self-contained interactive HTML walkthrough
-npx difforder main...HEAD --html review-tour.html
+# Generate a single-file interactive HTML report (SVG graph + unified/split diff)
+npx difforder main...HEAD --html review.html
 
-# Generate a GitHub PR comment in Markdown
+# Print a GitHub PR comment in Markdown with clickable #diff-<sha256> links
 npx difforder main...HEAD --format markdown --pr-url https://github.com/owner/repo/pull/42
 
 # Pipe into native git diff -O
@@ -83,14 +70,35 @@ Or install globally:
 npm install -g difforder
 ```
 
----
+## What it does
+
+- Builds a repo-wide static import graph and sorts changed files bottom-up (dependencies before consumers).
+- Detects import cycles via Tarjan's strongly connected components and groups cyclic files consecutively (optional `--fail-on-cycles` exit code `2`).
+- Compares exported symbols at `base` vs `head` to flag removed exports still referenced by untouched files (optional `--fail-on-breaking` exit code `3`).
+- Traverses reverse dependencies (up to `--blast-depth`, default 2 hops) to list untouched files affected by the diff.
+- Pushes lockfiles, snapshots, and minified files to the end of the review queue.
+- Outputs terminal, native `git diff -O`, Markdown (with Mermaid graph and GitHub diff anchors), standalone HTML, JSON, or raw orderfile.
+
+## Supported languages
+
+| Language | What gets resolved |
+| :--- | :--- |
+| TypeScript / JavaScript | `import`, `import type`, `export ... from`, `require()`, dynamic `import()`, NodeNext `.js -> .ts`, `tsconfig.json` `paths`/`baseUrl`, monorepo workspaces |
+| Vue / Svelte | `<script>` blocks via the TS/JS resolver |
+| Python | `import`, `from ... import`, relative package imports, `src/` layout |
+| Go | Internal package imports resolved via `go.mod` |
+| Rust | `mod foo;`, `use crate::...`, `use super::...` |
+| C# | `namespace` / `using` across `.cs` files |
+| Java / Kotlin | `package` / `import` across `.java`, `.kt`, `.kts` |
+| Ruby | `require_relative`, `require` under `lib/` and `app/` |
+| PHP | `use` statements via `composer.json` PSR-4 and `namespace` fallback |
 
 ## GitHub Action
 
-Add `.github/workflows/difforder.yml` to automatically post (and update in-place) a **Guided Review Order** comment on every Pull Request:
+Add `.github/workflows/difforder.yml` to post and update a single sticky comment on every PR:
 
 ```yaml
-name: Guided PR Review Order
+name: difforder
 
 on:
   pull_request:
@@ -118,23 +126,11 @@ jobs:
           fail-on-breaking: false
 ```
 
-### Action Outputs
+Outputs exposed to later workflow steps: `files`, `inversions_fixed`, `cycles`, `blast_radius`, `breaking_exports`, `risk_signals`, and `estimated_minutes`.
 
-| Output | Description |
-| :--- | :--- |
-| `files` | Total number of changed files analyzed |
-| `inversions_fixed` | Alphabetical dependency inversions eliminated |
-| `cycles` | Number of circular dependency groups found |
-| `blast_radius` | Count of untouched repository files depending on changed files |
-| `breaking_exports` | Count of changed files removing exports still referenced by untouched files |
-| `risk_signals` | Total deterministic review risk signals emitted |
-| `estimated_minutes` | Estimated review time in minutes |
+## Configuration
 
----
-
-## Configuration (`.difforder.json`)
-
-Optionally place a `.difforder.json` in your repository root (or a `"difforder"` key in `package.json`):
+Optional `.difforder.json` in the repo root (or a `"difforder"` field in `package.json`):
 
 ```json
 {
@@ -146,57 +142,31 @@ Optionally place a `.difforder.json` in your repository root (or a `"difforder"`
 }
 ```
 
----
-
-## CLI Reference
+## CLI options
 
 ```text
 Usage:
   difforder [ref] [options]
   difforder diff [ref] [options] [-- <git-diff-args>]
+  difforder review [ref] [options]
 
 Options:
   -s, --staged               Analyze staged changes (`git diff --cached`)
   -u, --untracked            Include untracked working-tree files
   -f, --format <fmt>         terminal | markdown | json | orderfile | html
       --orderfile            Shorthand for `--format orderfile`
-      --html [file]          Write interactive HTML tour (default: difforder-report.html)
+      --html [file]          Write interactive HTML report (default: difforder-report.html)
   -o, --out <file>           Write output to a file instead of stdout
-      --pr-url <url>         GitHub PR URL for clickable #diff-<sha256> links
+      --pr-url <url>         GitHub PR URL for clickable #diff-<sha256> links in markdown
       --no-mermaid           Omit Mermaid diagram from markdown output
       --no-color             Disable ANSI colors
       --blast-depth <n>      Max hops for untouched blast-radius scan (0-5, default: 2)
-      --cwd <dir>            Target git repository path
+      --cwd <dir>            Target git repository directory
       --fail-on-cycles       Exit with code 2 if circular dependencies exist in the diff
+      --fail-on-breaking     Exit with code 3 if removed exports are still used by untouched files
   -v, --version              Print version
   -h, --help                 Show help
 ```
-
----
-
-## How It Works
-
-```mermaid
-flowchart LR
-  A["Git Diff + Tracked Files"] --> B["Multi-Language Import & Export Parsers"]
-  B --> C["Repo-Wide Dependency Graph"]
-  C --> D["Tarjan SCC (Cycle Grouping)"]
-  D --> E["Priority-Queue Topological Sort"]
-  C --> F["Reverse-Graph BFS (Blast Radius)"]
-  E --> G["Terminal / git diff -O / PR Markdown / Interactive HTML / JSON"]
-  F --> G
-```
-
-1. **Static Import Graph:** Scans tracked repository files locally using fast, comment/string/regex-safe language parsers — no code execution, no network calls, no LLM tokens.
-2. **Cycle Condensation (Tarjan SCC):** Collapses strongly connected components so circular imports never break topological ordering.
-3. **Priority-Queue Kahn Sort:** Emits files strictly after their dependencies. Ready files without mutual dependencies are tie-broken by:
-   1. Architectural layer (`config → types → core → service → ui → test → docs → generated`)
-   2. Fan-in (most depended-on modules first)
-   3. Diff size (concise foundations before massive files)
-   4. Path (100% deterministic)
-4. **Inversion Score:** Measures how many dependency edges would have been read backwards in alphabetical order vs. `difforder`'s output.
-
----
 
 ## Programmatic API
 
@@ -209,20 +179,17 @@ const result = analyzeDiff({
   maxBlastRadiusDepth: 2
 });
 
-console.log(result.steps.map((s) => `${s.index}. ${s.path}`));
-console.log(`Eliminated ${result.alphabeticalInversions} alphabetical inversions`);
-console.log(`Untouched blast radius: ${result.blastRadius.length} files`);
+console.log(result.steps.map((s) => s.path));
+console.log(result.breakingExports);
 
-const prComment = formatMarkdown(result, {
-  prUrl: 'https://github.com/org/repo/pull/42'
+const comment = formatMarkdown(result, {
+  prUrl: 'https://github.com/owner/repo/pull/42'
 });
 ```
 
----
+## Local demo
 
-## Try the Built-In Demo
-
-Want to see `difforder` on a realistic multi-file PR with `@/*` aliases, blast radius, and an interactive HTML tour?
+Generates a small sample repo in `./demo-repo` (gitignored) and opens a realistic 10-file diff with a breaking export removal and untouched blast radius:
 
 ```bash
 git clone https://github.com/KaioFerreira1/difforder.git
@@ -232,16 +199,10 @@ npm run build
 npm run demo
 ```
 
----
-
 ## Contributing
 
-Contributions are very welcome! Adding support for a new language resolver (e.g., **Ruby, Java, Kotlin, PHP, Swift, Elixir**) takes ~60 lines in `src/resolvers/`. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
-
-## Security
-
-`difforder` runs 100% locally with zero runtime dependencies and never executes repository code or sends source code to external services. See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+PRs and issues are welcome, especially new language resolvers (Swift, Elixir, Dart, C/C++). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[MIT](LICENSE) © 2026 Kaio Ferreira
+[MIT](LICENSE)

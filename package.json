@@ -1,7 +1,7 @@
 {
   "name": "difforder",
   "version": "0.2.0",
-  "description": "Stop reviewing pull requests in alphabetical order. Dependency-ordered git diff, blast radius, and guided PR reviews — deterministic, AST-aware, zero LLM.",
+  "description": "Order git diffs and PR reviews by static import dependencies instead of A-Z.",
   "keywords": [
     "git",
     "diff",

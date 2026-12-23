@@ -1,5 +1,5 @@
-name: 'difforder — Guided PR Review Order'
-description: 'Posts a dependency-ordered review checklist, Mermaid graph, and untouched blast radius on every Pull Request (deterministic AST, zero LLM).'
+name: 'difforder'
+description: 'Post a dependency-ordered PR review checklist, blast radius, and breaking-export warnings on Pull Requests.'
 author: 'Kaio Ferreira'
 
 branding:
