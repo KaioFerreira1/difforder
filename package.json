@@ -53,7 +53,7 @@
     "build": "tsc && node scripts/build-action.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:ui": "npm run build && node scripts/test-ui.mjs",
+    "test:ui": "npm run build && node scripts/test-ui.mjs && node scripts/test-projects.mjs",
     "test:install": "npm run build && node scripts/test-install.mjs",
     "package:desktop": "npm run build && node scripts/package-desktop.mjs",
     "test:watch": "vitest",

@@ -40,6 +40,7 @@ jobs:
         run: |
           npx playwright-core install --with-deps chromium --only-shell
           node scripts/test-ui.mjs
+          node scripts/test-projects.mjs
 
       - name: Verify CLI binary smoke test
         run: node dist/bin.js --version && node dist/bin.js --help > /dev/null

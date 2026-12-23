@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import type { OrderedStep } from '../../types.js';
-import type { ReviewData } from '../../review-types.js';
+import type { ReviewData, ProjectSession } from '../../review-types.js';
+import type { projectPicker } from './projects.js';
 import type { renderPatch, parseDiffLines } from './diff.js';
 import type { icon } from './icons.js';
 import type { connect } from './live.js';
@@ -10,7 +11,7 @@ import type { drawMap } from './map.js';
 // file:// reports must work offline without module imports or a build server.
 export function mount(
   i: typeof icon, parse: typeof parseDiffLines, render: typeof renderPatch,
-  graph: typeof drawMap, live: typeof connect
+  graph: typeof drawMap, live: typeof connect, picker?: typeof projectPicker
 ) {
   const get = (id: string) => document.getElementById(id)!;
   const btn = (id: string) => get(id) as HTMLButtonElement;
@@ -46,6 +47,12 @@ export function mount(
   let collapsed = storage.get('graph') === 'closed', impact = false, zoom = 1;
   let loading = false;
   let timer = 0;
+  let changed: ReturnType<typeof connect> | undefined;
+  function remember() {
+    if (loading || !key || !changed) return;
+    changed({ key, file: current, reviewed: [...reviewed].map((p) => files.get(p)!.reviewId),
+      total: files.size, split, wrap, collapsed, alpha: sort.value === 'alpha' });
+  }
 
   function toast(message: string) {
     get('toast').textContent = message;
@@ -242,6 +249,7 @@ export function mount(
     queue(scroll);
     detail();
     draw();
+    remember();
   }
   function select(file: string) {
     if (!files.has(file)) return;
@@ -274,6 +282,7 @@ export function mount(
   function setSplit(value: boolean) {
     split = value;
     storage.set('layout', split ? 'split' : 'unified');
+    remember();
     tab = 'diff';
     detail();
   }
@@ -287,7 +296,7 @@ export function mount(
     zoom = Math.min(2, Math.max(.5, value));
     draw();
   }
-  function update(value: ReviewData) {
+  function update(value: ReviewData, session?: ProjectSession) {
     loading = false;
     body.classList.remove('busy');
     data = value.result;
@@ -306,6 +315,21 @@ export function mount(
     }
     let ids = new Set<string>();
     try { ids = new Set(JSON.parse(storage.get(key) || '[]')); } catch { /* ignore broken state */ }
+    if (session) {
+      split = session.split;
+      wrap = session.wrap;
+      collapsed = session.collapsed;
+      sort.value = session.alpha ? 'alpha' : 'topo';
+      if (session.key === key) {
+        if (files.has(session.file)) current = session.file;
+        ids = new Set(session.reviewed);
+      }
+    } else if (!same && initial.live) {
+      split = storage.get('layout') === 'split';
+      wrap = storage.get('wrap') ? storage.get('wrap') === '1' : matchMedia('(max-width: 620px)').matches;
+      collapsed = storage.get('graph') === 'closed';
+      sort.value = 'topo';
+    }
     reviewed = new Set(data.steps.filter((step) => ids.has(step.reviewId)).map((step) => step.path));
     btn('copyMdBtn').disabled = !markdown;
     document.title = value.name + ' · ' + data.refSpec + ' — difforder';
@@ -341,6 +365,7 @@ export function mount(
   get('wrap').onclick = () => {
     wrap = !wrap;
     storage.set('wrap', wrap ? '1' : '0');
+    remember();
     pane.classList.toggle('wrapped', wrap);
     get('wrap').setAttribute('aria-pressed', String(wrap));
   };
@@ -353,6 +378,7 @@ export function mount(
     collapsed = !collapsed;
     if (collapsed) setExpanded(false);
     storage.set('graph', collapsed ? 'closed' : 'open');
+    remember();
     draw();
   };
   get('expand').onclick = () => setExpanded(!body.classList.contains('expanded'));
@@ -412,7 +438,7 @@ export function mount(
   });
   new ResizeObserver(() => { if (!loading) draw(); }).observe(get('canvas'));
   theme(storage.get('theme') === 'light' ? 'light' : 'dark');
-  if (initial.live) live(initial.live, { busy, update, modal, escape: esc });
+  if (initial.live && picker) changed = live(initial.live, { busy, update, modal, escape: esc, icon: i, toast, copy }, picker);
   else {
     get('repoLabel').textContent = initial.name;
     get('refLabel').textContent = data.refSpec;

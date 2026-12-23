@@ -29,7 +29,7 @@ try {
   commit();
   const offline = path.join(root, 'review.html');
   write('review.html', formatHtml(analyzeDiff({ cwd: root, ref: 'main...HEAD', includeDiffText: true })));
-  server = await startUiServer({ scanRoot: root, initialRepo: root, open: false, port: 0 });
+  server = await startUiServer({ scanRoot: root, initialRepo: root, projectsFile: path.join(root, '.projects.json'), open: false, port: 0 });
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
   const errors = [];
   for (const url of [server.url, pathToFileURL(offline).href]) {
@@ -98,6 +98,8 @@ try {
       await page.waitForSelector('table.diff');
       await page.click('#openRepo');
       await page.click('#scanRootBtn');
+      await page.click('#scanResults button:first-child');
+      await page.waitForSelector('#modal:not([open])', { state: 'attached' });
       await page.waitForSelector('table.diff');
     }
     for (const width of [1280, 1024, 821, 768, 390, 360, 320]) {

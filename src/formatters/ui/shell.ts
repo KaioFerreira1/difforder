@@ -13,19 +13,28 @@ export function shell(live: boolean): string {
   const shortcuts = [
     ['Next / previous file', 'J', 'K'], ['Mark reviewed', 'X'], ['Find a file', '/'],
     ['Switch sort order', 'T'], ['Unified / split diff', 'S'], ['Wrap lines', 'W'],
-    ['Toggle graph', 'G'], ['Focus mode', 'F'], ...(live ? [['Refresh analysis', 'R']] : []),
+    ['Toggle graph', 'G'], ['Focus mode', 'F'], ...(live ? [['Refresh analysis', 'R'], ['Switch project', 'Ctrl / ⌘', 'P']] : []),
     ['Keyboard shortcuts', '?'], ['Close panel', 'Esc']
   ];
   return `${iconSheet}
   <header class="appbar">
     <div class="brand">${mark}<span>difforder</span></div>
     <div class="context" id="liveBar">
-      ${live ? `<label class="picker repo">${i('folder')}<span id="repoLabel">Open repository</span>${i('down',13)}
-        <select id="repoSelect" aria-label="Select Git repository"></select></label>
+      ${live ? `<button id="repoSelect" class="picker repo" aria-haspopup="dialog" aria-controls="projects" aria-expanded="false" title="Switch project (Ctrl+P)">
+          <span id="repoIcon">${i('folder')}</span><span id="repoLabel">Choose project</span>${i('down',13)}
+        </button>
+        <section id="projects" role="dialog" aria-label="Projects" hidden>
+          <div class="project-search">${i('search',17)}<input id="projectSearch" autocomplete="off" spellcheck="false" type="search" aria-label="Search projects" placeholder="Search projects…"><kbd>Esc</kbd></div>
+          <div id="projectList"></div>
+          <div id="projectFooter">
+            <button id="addProject">${i('plus')}Add project</button>
+            <button id="manageProjects">${i('settings')}Manage projects</button>
+          </div>
+        </section>
         <label class="picker ref">${i('branch',15)}<span id="refLabel">Select range</span>${i('down',13)}
         <select id="refSelect" aria-label="Select diff range"></select></label>
         ${tool('refreshLiveBtn','refresh','Refresh analysis (R)')}
-        ${tool('openRepo','open','Scan or open a repository')}` :
+        ${tool('openRepo','open','Add project')}` :
         `<span class="picker repo">${i('folder')}<span id="repoLabel"></span></span>
         <span class="picker ref">${i('branch',15)}<span id="refLabel"></span></span>`}
     </div>

@@ -9,6 +9,8 @@ import { icon } from './ui/icons.js';
 import { mount } from './ui/client.js';
 import { parseDiffLines, renderPatch } from './ui/diff.js';
 import { connect } from './ui/live.js';
+import { projectPicker } from './ui/projects.js';
+import { projectStyles } from './ui/project-styles.js';
 import { drawMap } from './ui/map.js';
 
 export type { HtmlFormatOptions, LiveSettings, ReviewData } from '../review-types.js';
@@ -37,7 +39,8 @@ export function formatHtml(result: AnalysisResult, options: HtmlFormatOptions = 
   const payload = JSON.stringify({ ...reviewData(result), live: options.liveServer })
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
     .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-  const script = `(${mount})(${icon}, ${parseDiffLines}, ${renderPatch}, ${drawMap}, ${connect});`;
+  const browser = options.liveServer ? `, ${connect}, ${projectPicker}` : '';
+  const script = `(${mount})(${icon}, ${parseDiffLines}, ${renderPatch}, ${drawMap}${browser});`;
   return `<!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
@@ -45,7 +48,7 @@ export function formatHtml(result: AnalysisResult, options: HtmlFormatOptions = 
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>difforder</title>
   <link rel="icon" href="data:,">
-  <style>${styles}</style>
+  <style>${styles}${options.liveServer ? projectStyles : ''}</style>
 </head>
 <body>
   ${shell(!!options.liveServer)}

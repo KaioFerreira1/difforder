@@ -1,20 +1,45 @@
-import type { LiveSettings, ReviewData, RepoRefsInfo, DiscoveredRepo } from '../../review-types.js';
+import type { LiveSettings, ReviewData, RepoRefsInfo, ProjectSession, Project } from '../../review-types.js';
+import type { icon } from './icons.js';
+import type { projectPicker } from './projects.js';
 
+export type ReviewView = Omit<ProjectSession, 'branch' | 'range'>;
 export interface LiveHandlers {
-  update: (data: ReviewData) => void;
+  update: (data: ReviewData, session?: ProjectSession) => void;
   busy: (message: string, error?: boolean) => void;
   modal: (title: string, body: string) => void;
   escape: (s: string) => string;
+  icon: typeof icon;
+  toast: (message: string) => void;
+  copy: (value: string, label: string) => Promise<void>;
 }
 
-export function connect(settings: LiveSettings, handlers: LiveHandlers): void {
+export function connect(settings: LiveSettings, handlers: LiveHandlers, picker: typeof projectPicker) {
   const get = (id: string) => document.getElementById(id)!;
-  const repo = get('repoSelect') as HTMLSelectElement;
   const range = get('refSelect') as HTMLSelectElement;
   const refresh = get('refreshLiveBtn') as HTMLButtonElement;
   const modal = get('modal') as HTMLDialogElement;
-  let root = settings.defaultScanRoot;
+  let project: Project | null = null;
+  let branchName = '';
   let activeRepo = '';
+  let pending = Promise.resolve();
+  let dirty = false;
+  let timer = 0;
+  async function flush() {
+    clearTimeout(timer);
+    if (!dirty || !project?.session || !project.id) return pending;
+    dirty = false;
+    const body = JSON.stringify({ ...project.session, op: 'session', id: project.id });
+    pending = pending.then(async () => {
+      const res = await fetch('/api/projects', {
+        method: 'POST', headers: { 'X-Difforder-Token': settings.token, 'Content-Type': 'application/json' },
+        body, keepalive: body.length < 30000
+      });
+      if (!res.ok) throw new Error('Could not save the review session');
+    }).catch(() => handlers.toast('Could not save the review session'));
+    return pending;
+  }
+  window.addEventListener('pagehide', () => void flush());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) void flush(); });
   let controller: AbortController;
   let presets: RepoRefsInfo['presets'] = [];
   let branches: string[] = [];
@@ -36,22 +61,6 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers): void {
   function fail(error: unknown, signal: AbortSignal) {
     if (!signal.aborted) handlers.busy(error instanceof Error ? error.message : 'Could not read repository', true);
   }
-  function openFolder() {
-    handlers.modal('Open a repository', `<form id="scanForm">
-      <label for="scanRootInput">Repository or parent folder</label>
-      <input id="scanRootInput" type="text" spellcheck="false" required value="${handlers.escape(root)}">
-      <p>Scan up to two levels of local folders for Git repositories.</p>
-      <button class="primary" id="scanRootBtn">Scan folder</button></form>`);
-    const input = get('scanRootInput') as HTMLInputElement;
-    input.select();
-    get('scanForm').onsubmit = (event) => {
-      event.preventDefault();
-      if (input.value.trim()) {
-        modal.close();
-        void scan(input.value.trim());
-      }
-    };
-  }
   function openRange() {
     handlers.modal('Compare revisions', `<form id="rangeForm">
       <label for="customRange">Git revision or range</label>
@@ -69,6 +78,7 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers): void {
       const choice = new Option(ref, 'custom:' + ref);
       range.add(choice, range.options.length - 1);
       choice.selected = true;
+      lastRange = choice.value;
       modal.close();
       void analyze();
     };
@@ -88,20 +98,37 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers): void {
     const start = performance.now();
     try {
       const data = await api<ReviewData>('analyze', params, signal);
-      handlers.update(data);
+      handlers.update(data, project?.session);
       get('liveStatus').textContent = 'Local · ' + Math.round(performance.now() - start) + ' ms';
     } catch (err) { fail(err, signal); }
   }
-  async function load(path: string) {
+  async function load(item: Project | null) {
+    project = item;
+    activeRepo = item?.path || '';
+    const path = activeRepo;
     const signal = begin('Reading revisions…');
-    activeRepo = path;
     range.disabled = refresh.disabled = true;
     range.replaceChildren();
     get('refLabel').textContent = 'Select range';
-    get('repoLabel').textContent = repo.selectedOptions[0]?.text ?? 'Open repository';
+    get('repoLabel').textContent = item?.name || 'Choose project';
+    lastRange = '';
+    if (!item?.id) get('repoIcon').innerHTML = handlers.icon('folder');
+    if (!item) {
+      document.title = 'Projects · difforder';
+      handlers.busy('Choose a project to start reviewing');
+      document.body.classList.remove('busy');
+      get('liveStatus').textContent = 'Local · Ready';
+      get('empty').innerHTML = '<div class="project-welcome">' + handlers.icon('folder', 32) +
+        '<h2>Choose a project</h2><p>Connect a local Git repository to review changes.</p>' +
+        '<button class="primary" data-do="open">' + handlers.icon('plus') + 'Add project</button>' +
+        '<button class="secondary" id="showProjects">Switch project <kbd>Ctrl P</kbd></button></div>';
+      get('showProjects').onclick = () => get('repoSelect').click();
+      return;
+    }
     get('repoLabel').title = path;
     try {
       const info = await api<RepoRefsInfo>('refs', { repo: path }, signal);
+      branchName = info.currentBranch;
       presets = info.presets;
       branches = info.branches;
       for (const preset of presets) {
@@ -118,35 +145,14 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers): void {
       const branch = presets.find((p) => p.id.startsWith('branch:'));
       const fallback = presets.find((p) => p.id === 'head3') ?? presets.find((p) => p.id === 'head1');
       range.value = branch?.id ?? (info.dirtyCount ? 'working' : fallback?.id ?? 'working');
+      const saved = item.session?.branch === branchName && item.session.range;
+      if (saved && saved.startsWith('custom:') && !Array.from(range.options).some((o) => o.value === saved)) {
+        range.add(new Option(saved.slice(7), saved), range.options.length - 1);
+      }
+      if (saved && saved !== 'custom' && Array.from(range.options).some((o) => o.value === saved)) range.value = saved;
+      lastRange = range.value;
       range.disabled = refresh.disabled = false;
       await analyze();
-    } catch (err) { fail(err, signal); }
-  }
-  async function scan(folder: string, prefer?: string | null) {
-    const signal = begin('Finding repositories…');
-    root = folder;
-    range.disabled = repo.disabled = refresh.disabled = true;
-    get('repoLabel').textContent = 'Open repository';
-    get('refLabel').textContent = 'Select range';
-    try {
-      const data = await api<{ repos: DiscoveredRepo[]; root: string }>('repos', { root: folder }, signal);
-      root = data.root;
-      repo.replaceChildren();
-      if (!data.repos.length) {
-        handlers.busy('No Git repositories found in ' + root, true);
-        return;
-      }
-      const key = (path: string) => path.replace(/\\/g, '/').replace(/\/$/, '');
-      for (const r of data.repos) {
-        const entry = new Option(r.name, r.path);
-        entry.title = r.path;
-        repo.add(entry);
-      }
-      repo.add(new Option('Open folder…', 'open'));
-      const target = data.repos.find((r) => key(r.path) === key(prefer || root)) ?? data.repos[0]!;
-      repo.disabled = false;
-      repo.value = target.path;
-      await load(target.path);
     } catch (err) { fail(err, signal); }
   }
   let lastRange = '';
@@ -160,13 +166,14 @@ export function connect(settings: LiveSettings, handlers: LiveHandlers): void {
       void analyze();
     }
   };
-  repo.onchange = () => {
-    if (repo.value === 'open') {
-      repo.value = activeRepo;
-      openFolder();
-    } else void load(repo.value);
-  };
-  get('openRepo').onclick = openFolder;
   refresh.onclick = () => void analyze();
-  void scan(root, settings.initialRepo);
+  const initial = picker(settings, handlers, (item) => void load(item), flush);
+  void initial().catch((err) => handlers.busy(err.message, true));
+  return (view: ReviewView) => {
+    if (!project?.id || !range.value) return;
+    project.session = { ...view, branch: branchName, range: range.value };
+    dirty = true;
+    clearTimeout(timer);
+    timer = window.setTimeout(() => void flush(), 150);
+  };
 }

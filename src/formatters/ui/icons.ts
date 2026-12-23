@@ -1,5 +1,13 @@
 // Inline geometry keeps offline reports independent of icon fonts and CDNs.
 const paths = {
+  more: 'M5 12h.3M12 12h.3M19 12h.3',
+  pin: 'M9 3h9l-2 7 4 4v1H5v-1l4-4zM12.5 15v6',
+  terminal: 'M3 4h18v16H3zM6 9l3 3-3 3m6 0h5',
+  cube: 'M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10',
+  bolt: 'M13 2 4 14h7l-1 8 10-13h-8z',
+  edit: 'm15 5 4 4M4 16l13-13 4 4L8 20l-5 1z',
+  settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0m6 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  remove: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
   folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18',
   open: 'M3 16V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2M3 19l3-8h16l-3 8z',
   branch: 'M6 3v12m0 0a3 3 0 1 0 .01 0M18 9a3 3 0 1 0-.01 0M18 9c0 7-12 1-12 7',
