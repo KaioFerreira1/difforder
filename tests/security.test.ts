@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -25,12 +25,27 @@ describe('security hardening', () => {
     const parent = mkdtempSync(path.join(os.tmpdir(), 'difforder-sec-'));
     tempDirs.push(parent);
     const repoDir = path.join(parent, 'repo');
+    mkdirSync(repoDir);
     const secretFile = path.join(parent, 'secret.txt');
     writeFileSync(secretFile, 'TOP_SECRET', 'utf8');
 
     const reader = createRepoFileReader(repoDir);
     expect(reader('../secret.txt')).toBeNull();
     expect(reader(secretFile)).toBeNull();
+    const external = path.join(parent, 'external');
+    mkdirSync(external);
+    writeFileSync(path.join(external, 'outside.txt'), 'outside');
+    symlinkSync(external, path.join(repoDir, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+    expect(reader('linked/outside.txt')).toBeNull();
+  });
+
+  it('matches nested directory wildcards and single-segment patterns', () => {
+    expect(matchGlob('a/b.ts', 'a/**/b.ts')).toBe(true);
+    expect(matchGlob('a/notb.ts', 'a/**/b.ts')).toBe(false);
+    expect(matchGlob('x.ts', '**/?.ts')).toBe(true);
+    expect(matchGlob('a/b/c.ts', 'a/*.ts')).toBe(false);
+    expect(matchGlob('a/b/c.ts', 'a/**/*.ts')).toBe(true);
+    expect(matchGlob('a/b/c.ts', '**/a/**/b/?*.ts')).toBe(true);
   });
 
   it('handles pathological repeated ** globs in linear time without ReDoS', () => {

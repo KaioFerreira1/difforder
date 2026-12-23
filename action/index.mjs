@@ -154,42 +154,37 @@ function estimateReadingMinutes(additions, deletions, generated, binary) {
 }
 
 // src/config.ts
-function escapeRegexChar(ch) {
-  return /[.+^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
-}
 function matchGlob(filePath, pattern) {
   if (pattern.length > 256) return false;
-  const normFile = normalizePosixPath(filePath);
-  const normPat = normalizePosixPath(pattern).replace(/\*{3,}/g, "**").replace(/(\*\*\/)+/g, "**/");
-  let regexStr = "^";
-  let i = 0;
-  while (i < normPat.length) {
-    const ch = normPat[i];
-    if (ch === "*" && normPat[i + 1] === "*") {
-      if (normPat[i + 2] === "/") {
-        regexStr += "(?:.*/)?";
-        i += 3;
+  const file = normalizePosixPath(filePath);
+  const glob = normalizePosixPath(pattern).replace(/\*{3,}/g, "**").replace(/(\*\*\/)+/g, "**/");
+  if (!/[?*]/.test(glob)) return file === glob;
+  let prev = new Uint8Array(file.length + 1);
+  let curr = new Uint8Array(file.length + 1);
+  prev[0] = 1;
+  for (let p = 0; p < glob.length; p++) {
+    const char = glob[p];
+    const star = char === "*";
+    const deep = star && glob[p + 1] === "*";
+    if (deep) p++;
+    const dirs = deep && glob[p + 1] === "/";
+    if (dirs) p++;
+    curr[0] = star ? prev[0] : 0;
+    let reachable = false;
+    for (let i = 1; i <= file.length; i++) {
+      const c = file[i - 1];
+      if (dirs) {
+        reachable ||= !!prev[i - 1];
+        curr[i] = prev[i] || (reachable && c === "/" ? 1 : 0);
+      } else if (star) {
+        curr[i] = prev[i] || (deep || c !== "/" ? curr[i - 1] : 0);
       } else {
-        regexStr += ".*";
-        i += 2;
+        curr[i] = (char === "?" ? c !== "/" : char === c) ? prev[i - 1] : 0;
       }
-      continue;
     }
-    if (ch === "*") {
-      regexStr += "[^/]*";
-      i++;
-      continue;
-    }
-    if (ch === "?") {
-      regexStr += "[^/]";
-      i++;
-      continue;
-    }
-    regexStr += escapeRegexChar(ch);
-    i++;
+    [prev, curr] = [curr, prev];
   }
-  regexStr += "$";
-  return new RegExp(regexStr).test(normFile);
+  return !!prev[file.length];
 }
 function matchesAnyGlob(filePath, patterns) {
   if (!patterns || patterns.length === 0) return false;
@@ -241,7 +236,7 @@ function loadDifforderConfig(readFile) {
 
 // src/git.ts
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path10 from "node:path";
 
 // src/resolvers/index.ts
@@ -1681,7 +1676,7 @@ function validateGitRef(ref) {
   if (trimmed.startsWith("-")) {
     throw new Error(`Unsafe git ref "${trimmed}": refs cannot start with "-".`);
   }
-  if (/[\0\r\n]/.test(trimmed)) {
+  if (/[\x00-\x1f\x7f]/.test(ref)) {
     throw new Error("Unsafe git ref: control characters are not allowed.");
   }
   return trimmed;
@@ -1887,6 +1882,7 @@ function readLocalFile(root, file) {
     const absolute = realpathSync(path10.resolve(root, file));
     const relative = path10.relative(root, absolute);
     if (relative === ".." || relative.startsWith(".." + path10.sep) || path10.isAbsolute(relative)) return null;
+    if (!statSync(absolute).isFile()) return null;
     return readFileSync(absolute);
   } catch {
     return null;

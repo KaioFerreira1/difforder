@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { normalizePosixPath } from './layers.js';
@@ -62,7 +62,7 @@ export function validateGitRef(ref: string): string {
   if (trimmed.startsWith('-')) {
     throw new Error(`Unsafe git ref "${trimmed}": refs cannot start with "-".`);
   }
-  if (/[\0\r\n]/.test(trimmed)) {
+  if (/[\x00-\x1f\x7f]/.test(ref)) {
     throw new Error('Unsafe git ref: control characters are not allowed.');
   }
   return trimmed;
@@ -313,6 +313,7 @@ function readLocalFile(root: string, file: string): Buffer | null {
     const absolute = realpathSync(path.resolve(root, file));
     const relative = path.relative(root, absolute);
     if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return null;
+    if (!statSync(absolute).isFile()) return null;
     return readFileSync(absolute);
   } catch {
     return null;
@@ -464,10 +465,11 @@ export function runGitDiffWithOrder(
 
     const res = spawnSync('git', gitArgs, {
       cwd: repoRoot,
+      windowsHide: true,
       stdio: 'inherit'
     });
 
-    return res.status ?? 0;
+    return res.status ?? 1;
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

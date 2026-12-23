@@ -1,51 +1,41 @@
 import { normalizePosixPath } from './layers.js';
 import type { DifforderConfig } from './types.js';
 
-function escapeRegexChar(ch: string): string {
-  return /[.+^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
-}
-
 /**
- * Zero-dependency POSIX glob matcher supporting `**`, `*`, and `?`.
- * Collapses repeated wildcards to prevent catastrophic regex backtracking (ReDoS).
+ * Match POSIX globs using one reachability row per pattern token. Repeated
+ * wildcards cannot cause regex backtracking. Time O(path × pattern), memory O(path).
  */
 export function matchGlob(filePath: string, pattern: string): boolean {
   if (pattern.length > 256) return false;
-  const normFile = normalizePosixPath(filePath);
-  const normPat = normalizePosixPath(pattern)
-    .replace(/\*{3,}/g, '**')
-    .replace(/(\*\*\/)+/g, '**/');
-  let regexStr = '^';
-  let i = 0;
-
-  while (i < normPat.length) {
-    const ch = normPat[i]!;
-    if (ch === '*' && normPat[i + 1] === '*') {
-      if (normPat[i + 2] === '/') {
-        regexStr += '(?:.*/)?';
-        i += 3;
+  const file = normalizePosixPath(filePath);
+  const glob = normalizePosixPath(pattern).replace(/\*{3,}/g, '**').replace(/(\*\*\/)+/g, '**/');
+  if (!/[?*]/.test(glob)) return file === glob;
+  let prev = new Uint8Array(file.length + 1);
+  let curr = new Uint8Array(file.length + 1);
+  prev[0] = 1;
+  for (let p = 0; p < glob.length; p++) {
+    const char = glob[p];
+    const star = char === '*';
+    const deep = star && glob[p + 1] === '*';
+    if (deep) p++;
+    const dirs = deep && glob[p + 1] === '/';
+    if (dirs) p++;
+    curr[0] = star ? prev[0]! : 0;
+    let reachable = false;
+    for (let i = 1; i <= file.length; i++) {
+      const c = file[i - 1];
+      if (dirs) {
+        reachable ||= !!prev[i - 1];
+        curr[i] = prev[i] || (reachable && c === '/' ? 1 : 0);
+      } else if (star) {
+        curr[i] = prev[i] || (deep || c !== '/' ? curr[i - 1]! : 0);
       } else {
-        regexStr += '.*';
-        i += 2;
+        curr[i] = (char === '?' ? c !== '/' : char === c) ? prev[i - 1]! : 0;
       }
-      continue;
     }
-    if (ch === '*') {
-      regexStr += '[^/]*';
-      i++;
-      continue;
-    }
-    if (ch === '?') {
-      regexStr += '[^/]';
-      i++;
-      continue;
-    }
-    regexStr += escapeRegexChar(ch);
-    i++;
+    [prev, curr] = [curr, prev];
   }
-
-  regexStr += '$';
-  return new RegExp(regexStr).test(normFile);
+  return !!prev[file.length];
 }
 
 export function matchesAnyGlob(filePath: string, patterns?: string[]): boolean {

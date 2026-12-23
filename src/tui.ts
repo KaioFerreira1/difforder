@@ -122,6 +122,7 @@ export async function runInteractiveReview(
       process.stdout.write('\x1b[2J\x1b[H');
       spawnSync('git', buildFileGitDiffArgs(step.path, options), {
         cwd: result.repoRoot,
+        windowsHide: true,
         stdio: 'inherit'
       });
       // Re-attach TUI
