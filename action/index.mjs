@@ -1,0 +1,2049 @@
+// Bundled GitHub Action entrypoint for difforder (zero runtime dependencies)
+
+
+// src/action.ts
+import { appendFileSync, existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
+
+// src/analyzer.ts
+import path8 from "node:path";
+
+// src/git.ts
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+// src/layers.ts
+var LAYER_METADATA = {
+  config: {
+    id: "config",
+    rank: 0,
+    label: "Config & Schemas",
+    phaseTitle: "Foundations & Schemas",
+    phaseDescription: "Build manifests, configuration, database schemas, and protocol contracts.",
+    color: "#a855f7"
+  },
+  types: {
+    id: "types",
+    rank: 1,
+    label: "Types & Contracts",
+    phaseTitle: "Foundations & Schemas",
+    phaseDescription: "Shared types, interfaces, and data models imported by downstream code.",
+    color: "#3b82f6"
+  },
+  core: {
+    id: "core",
+    rank: 2,
+    label: "Core & Domain",
+    phaseTitle: "Core Logic & Domain",
+    phaseDescription: "Core modules, utilities, parsers, and domain primitives.",
+    color: "#06b6d4"
+  },
+  service: {
+    id: "service",
+    rank: 3,
+    label: "Services & API",
+    phaseTitle: "Services, Handlers & Integration",
+    phaseDescription: "Business workflows, API routes, controllers, middleware, and formatters.",
+    color: "#10b981"
+  },
+  ui: {
+    id: "ui",
+    rank: 4,
+    label: "UI & Entrypoints",
+    phaseTitle: "UI, Components & Entrypoints",
+    phaseDescription: "User-facing views, React/Vue/Svelte components, and CLI/app entrypoints.",
+    color: "#f59e0b"
+  },
+  test: {
+    id: "test",
+    rank: 5,
+    label: "Tests",
+    phaseTitle: "Tests & Verification",
+    phaseDescription: "Unit, integration, and end-to-end test suites verifying the behavior above.",
+    color: "#ec4899"
+  },
+  docs: {
+    id: "docs",
+    rank: 6,
+    label: "Docs & Misc",
+    phaseTitle: "Documentation & Metadata",
+    phaseDescription: "READMEs, changelogs, guides, and repository documentation.",
+    color: "#64748b"
+  },
+  generated: {
+    id: "generated",
+    rank: 7,
+    label: "Generated & Lockfiles",
+    phaseTitle: "Generated & Lockfiles (Low Priority)",
+    phaseDescription: "Lockfiles, snapshots, minified bundles, and generated artifacts.",
+    color: "#475569"
+  }
+};
+function normalizePosixPath(filePath) {
+  return filePath.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+var GENERATED_EXACT_NAMES = /* @__PURE__ */ new Set([
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lockb",
+  "bun.lock",
+  "cargo.lock",
+  "poetry.lock",
+  "uv.lock",
+  "go.sum",
+  "composer.lock",
+  "gemfile.lock",
+  "pipfile.lock",
+  "packages.lock.json"
+]);
+var GENERATED_PATTERNS = [
+  /\.min\.(js|css|mjs)$/i,
+  /\.snap$/i,
+  /\.generated\.[a-z0-9]+$/i,
+  /\.pb\.(go|ts|js|py)$/i,
+  /\.g\.dart$/i,
+  /(^|\/)(dist|build|out|coverage|vendor|__snapshots__)\//i
+];
+function isGeneratedFile(filePath) {
+  const normalized = normalizePosixPath(filePath);
+  const lower = normalized.toLowerCase();
+  const base = lower.split("/").pop() ?? lower;
+  if (GENERATED_EXACT_NAMES.has(base)) {
+    return true;
+  }
+  return GENERATED_PATTERNS.some((re) => re.test(normalized));
+}
+function classifyLayer(filePath) {
+  const normalized = normalizePosixPath(filePath);
+  const lower = normalized.toLowerCase();
+  const base = lower.split("/").pop() ?? lower;
+  if (isGeneratedFile(normalized)) {
+    return "generated";
+  }
+  if (/(^|\/)(__tests__|tests?|spec|e2e|cypress|playwright)\//i.test(lower) || /\.(test|spec)\.[a-z0-9]+$/i.test(base) || /_test\.(go|py|rs)$/i.test(base) || /^test_.*\.py$/i.test(base) || /tests?\.cs$/i.test(base)) {
+    return "test";
+  }
+  if (/\.(md|mdx|rst|txt|adoc)$/i.test(base) || /(^|\/)docs?\//i.test(lower) || /^license(\.[a-z]+)?$/i.test(base)) {
+    return "docs";
+  }
+  if (/\.(sql|prisma|graphql|gql|proto|avsc|toml|ini|env\.example)$/i.test(base) || /^(package|tsconfig|jsconfig|composer|deno)\.json$/i.test(base) || /^(cargo\.toml|go\.mod|pyproject\.toml|dockerfile|makefile|justfile|action\.ya?ml)$/i.test(base) || /^\.github\//i.test(lower) || /(^|\/)(migrations?|schemas?|config)\//i.test(lower) || /\.(config|rc)\.(js|ts|mjs|cjs|json|ya?ml)$/i.test(base)) {
+    return "config";
+  }
+  if (/\.d\.[mc]?ts$/i.test(base) || /(^|\/)(types?|interfaces?|contracts?|models?|entities|dtos?)\//i.test(lower) || /(^|[._-])(types?|interfaces?|contracts?|models?|schema)\.[a-z0-9]+$/i.test(base)) {
+    return "types";
+  }
+  if (/\.(tsx|jsx|vue|svelte|astro|css|scss|less|html)$/i.test(base) || /(^|\/)(components?|pages?|views?|screens?|ui|app|frontend|layouts?)\//i.test(lower) || /^(cli|main|app|server|index|program)\.(ts|js|mjs|py|go|rs|cs)$/i.test(base)) {
+    return "ui";
+  }
+  if (/(^|\/)(services?|api|routes?|controllers?|handlers?|middleware|endpoints?|resolvers?|formatters?|adapters?|clients?|hooks?|stores?|actions?)\//i.test(
+    lower
+  ) || /(service|controller|handler|router|route|middleware|client|action)\.[a-z0-9]+$/i.test(base)) {
+    return "service";
+  }
+  return "core";
+}
+function getLayerRank(layer) {
+  return LAYER_METADATA[layer].rank;
+}
+function estimateReadingMinutes(additions, deletions, generated, binary) {
+  if (generated || binary) {
+    return 0.25;
+  }
+  const weightedLines = additions + deletions * 0.6;
+  if (weightedLines <= 0) {
+    return 0.5;
+  }
+  const raw = Math.max(0.5, weightedLines / 40);
+  return Math.round(raw * 2) / 2;
+}
+
+// src/git.ts
+function runGit(repoRoot, args) {
+  return execFileSync("git", args, {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+}
+function getRepoRoot(cwd = process.cwd()) {
+  const out = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"]
+  }).trim();
+  return out;
+}
+function hasCommits(repoRoot) {
+  try {
+    runGit(repoRoot, ["rev-parse", "--verify", "HEAD"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function getTrackedFiles(repoRoot) {
+  const out = runGit(repoRoot, ["ls-files", "-z"]);
+  const files = /* @__PURE__ */ new Set();
+  for (const entry of out.split("\0")) {
+    if (entry.length > 0) {
+      files.add(normalizePosixPath(entry));
+    }
+  }
+  return files;
+}
+function getUntrackedFiles(repoRoot) {
+  const out = runGit(repoRoot, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  return out.split("\0").filter((entry) => entry.length > 0).map(normalizePosixPath);
+}
+function buildDiffBaseArgs(repoRoot, options) {
+  if (options.staged) {
+    return { args: ["--cached"], refSpec: "staged" };
+  }
+  if (options.ref) {
+    return { args: [options.ref], refSpec: options.ref };
+  }
+  if (hasCommits(repoRoot)) {
+    return { args: ["HEAD"], refSpec: "working-tree vs HEAD" };
+  }
+  return { args: [], refSpec: "working-tree" };
+}
+function parseNameStatusZ(raw) {
+  const result = /* @__PURE__ */ new Map();
+  const parts = raw.split("\0");
+  let i = 0;
+  while (i < parts.length) {
+    const token = parts[i];
+    if (!token) {
+      i++;
+      continue;
+    }
+    const code = token[0];
+    if (code === "R" || code === "C") {
+      const oldPath = parts[i + 1];
+      const newPath = parts[i + 2];
+      if (newPath) {
+        result.set(normalizePosixPath(newPath), {
+          status: code,
+          oldPath: oldPath ? normalizePosixPath(oldPath) : void 0
+        });
+      }
+      i += 3;
+    } else {
+      const filePath = parts[i + 1];
+      if (filePath) {
+        result.set(normalizePosixPath(filePath), { status: code });
+      }
+      i += 2;
+    }
+  }
+  return result;
+}
+function parseNumstatZ(raw) {
+  const result = /* @__PURE__ */ new Map();
+  const parts = raw.split("\0");
+  let i = 0;
+  while (i < parts.length) {
+    const entry = parts[i];
+    if (!entry) {
+      i++;
+      continue;
+    }
+    const tabParts = entry.split("	");
+    if (tabParts.length < 3) {
+      i++;
+      continue;
+    }
+    const addStr = tabParts[0];
+    const delStr = tabParts[1];
+    const binary = addStr === "-" || delStr === "-";
+    const additions = binary ? 0 : Number.parseInt(addStr, 10) || 0;
+    const deletions = binary ? 0 : Number.parseInt(delStr, 10) || 0;
+    if (tabParts[2] === "") {
+      const newPath = parts[i + 2];
+      if (newPath) {
+        result.set(normalizePosixPath(newPath), { additions, deletions, binary });
+      }
+      i += 3;
+    } else {
+      const filePath = tabParts.slice(2).join("	");
+      result.set(normalizePosixPath(filePath), { additions, deletions, binary });
+      i += 1;
+    }
+  }
+  return result;
+}
+function getChangedFilesFromGit(repoRoot, options = {}) {
+  const { args, refSpec } = buildDiffBaseArgs(repoRoot, options);
+  const nameStatusRaw = runGit(repoRoot, ["diff", "--name-status", "-z", "--find-renames", ...args]);
+  const numstatRaw = runGit(repoRoot, ["diff", "--numstat", "-z", "--find-renames", ...args]);
+  const statusMap = parseNameStatusZ(nameStatusRaw);
+  const numstatMap = parseNumstatZ(numstatRaw);
+  const files = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const [filePath, info] of statusMap.entries()) {
+    seen.add(filePath);
+    const stat = numstatMap.get(filePath) ?? { additions: 0, deletions: 0, binary: false };
+    let diffText;
+    if (options.includeDiffText) {
+      diffText = getFileDiffText(repoRoot, filePath, args);
+    }
+    files.push({
+      path: filePath,
+      oldPath: info.oldPath,
+      status: info.status,
+      additions: stat.additions,
+      deletions: stat.deletions,
+      binary: stat.binary,
+      diffText
+    });
+  }
+  if (options.includeUntracked && !options.ref && !options.staged) {
+    for (const relPath of getUntrackedFiles(repoRoot)) {
+      if (seen.has(relPath)) continue;
+      seen.add(relPath);
+      const abs = path.join(repoRoot, relPath);
+      let additions = 0;
+      let binary = false;
+      let diffText;
+      try {
+        const buf = readFileSync(abs);
+        binary = buf.includes(0);
+        if (!binary) {
+          const text = buf.toString("utf8");
+          const lines = text.length === 0 ? [] : text.split(/\r?\n/);
+          additions = lines.length;
+          if (options.includeDiffText) {
+            diffText = [
+              `diff --git a/${relPath} b/${relPath}`,
+              "new file mode 100644",
+              "--- /dev/null",
+              `+++ b/${relPath}`,
+              `@@ -0,0 +1,${lines.length} @@`,
+              ...lines.map((l) => `+${l}`)
+            ].join("\n");
+          }
+        }
+      } catch {
+      }
+      files.push({
+        path: relPath,
+        status: "A",
+        additions,
+        deletions: 0,
+        binary,
+        diffText
+      });
+    }
+  }
+  return { files, refSpec };
+}
+function getFileDiffText(repoRoot, filePath, baseArgs) {
+  try {
+    return runGit(repoRoot, ["diff", "--no-color", "--find-renames", ...baseArgs, "--", filePath]);
+  } catch {
+    return "";
+  }
+}
+function extractTargetGitRef(ref) {
+  if (!ref) return null;
+  if (ref.includes("...")) {
+    const right = ref.split("...")[1]?.trim();
+    return right || "HEAD";
+  }
+  if (ref.includes("..")) {
+    const right = ref.split("..")[1]?.trim();
+    return right || "HEAD";
+  }
+  return null;
+}
+function createRepoFileReader(repoRoot, options = {}) {
+  const targetRef = options.staged ? ":0" : extractTargetGitRef(options.ref);
+  const cache = /* @__PURE__ */ new Map();
+  return (relPath) => {
+    const normalized = normalizePosixPath(relPath);
+    if (cache.has(normalized)) {
+      return cache.get(normalized);
+    }
+    let content = null;
+    if (targetRef === ":0") {
+      try {
+        content = runGit(repoRoot, ["show", `:${normalized}`]);
+      } catch {
+        content = null;
+      }
+    } else if (targetRef) {
+      try {
+        content = runGit(repoRoot, ["show", `${targetRef}:${normalized}`]);
+      } catch {
+        content = null;
+      }
+    }
+    if (content === null) {
+      const absPath = path.join(repoRoot, normalized);
+      if (existsSync(absPath)) {
+        try {
+          const buf = readFileSync(absPath);
+          if (!buf.includes(0)) {
+            content = buf.toString("utf8");
+          }
+        } catch {
+          content = null;
+        }
+      }
+    }
+    cache.set(normalized, content);
+    return content;
+  };
+}
+
+// src/graph.ts
+import path7 from "node:path";
+
+// src/resolvers/csharp.ts
+function stripCSharpComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+}
+function extractCSharpNamespace(content) {
+  const clean = stripCSharpComments(content);
+  const m = /\bnamespace\s+([A-Za-z_][A-Za-z0-9_.]*)\s*[;{]/.exec(clean);
+  return m ? m[1] : null;
+}
+var csharpResolver = {
+  id: "csharp",
+  extensions: [".cs"],
+  parse(content) {
+    const clean = stripCSharpComments(content);
+    const imports = [];
+    const seen = /* @__PURE__ */ new Set();
+    const exports = [];
+    const seenExports = /* @__PURE__ */ new Set();
+    const usingRe = /^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?([A-Za-z_][A-Za-z0-9_.]*)\s*;/gm;
+    let m;
+    while ((m = usingRe.exec(clean)) !== null) {
+      const ns = m[1];
+      if (!seen.has(ns)) {
+        seen.add(ns);
+        imports.push({ specifier: ns });
+      }
+    }
+    const typeRe = /\bpublic\s+(?:(?:static|abstract|sealed|partial|readonly)\s+)*(?:class|interface|struct|record|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b/g;
+    while ((m = typeRe.exec(clean)) !== null) {
+      const sym = m[1];
+      if (!seenExports.has(sym)) {
+        seenExports.add(sym);
+        exports.push(sym);
+      }
+    }
+    return {
+      language: "csharp",
+      imports,
+      exports
+    };
+  },
+  resolve(specifier, fromFile, ctx) {
+    if (!ctx.csharpNamespaceMap) return [];
+    const files = ctx.csharpNamespaceMap.get(specifier);
+    if (!files) return [];
+    const normalizedFrom = normalizePosixPath(fromFile);
+    return files.filter((f) => f !== normalizedFrom);
+  }
+};
+
+// src/resolvers/index.ts
+import path6 from "node:path";
+
+// src/resolvers/go.ts
+import path2 from "node:path";
+function stripGoComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+}
+var goResolver = {
+  id: "go",
+  extensions: [".go"],
+  parse(content) {
+    const clean = stripGoComments(content);
+    const imports = [];
+    const seen = /* @__PURE__ */ new Set();
+    const exports = [];
+    const seenExports = /* @__PURE__ */ new Set();
+    const addImp = (spec) => {
+      if (spec && !seen.has(spec)) {
+        seen.add(spec);
+        imports.push({ specifier: spec });
+      }
+    };
+    const blockRe = /import\s*\(([\s\S]*?)\)/g;
+    let m;
+    while ((m = blockRe.exec(clean)) !== null) {
+      const inner = m[1];
+      const strRe = /"([^"]+)"/g;
+      let sm;
+      while ((sm = strRe.exec(inner)) !== null) {
+        addImp(sm[1]);
+      }
+    }
+    const singleRe = /^import\s+(?:[A-Za-z0-9_.]+\s+)?"([^"]+)"/gm;
+    while ((m = singleRe.exec(clean)) !== null) {
+      addImp(m[1]);
+    }
+    const expRe = /^(?:func\s+(?:\([^)]*\)\s*)?|type\s+|var\s+|const\s+)([A-Z][A-Za-z0-9_]*)\b/gm;
+    while ((m = expRe.exec(clean)) !== null) {
+      const sym = m[1];
+      if (!seenExports.has(sym)) {
+        seenExports.add(sym);
+        exports.push(sym);
+      }
+    }
+    return {
+      language: "go",
+      imports,
+      exports
+    };
+  },
+  resolve(specifier, fromFile, ctx) {
+    if (!ctx.goModulePath) return [];
+    const modPrefix = `${ctx.goModulePath}/`;
+    if (!specifier.startsWith(modPrefix)) return [];
+    const pkgDir = normalizePosixPath(specifier.slice(modPrefix.length));
+    const normalizedFrom = normalizePosixPath(fromFile);
+    const matches = [];
+    for (const candidate of ctx.allFiles) {
+      if (!candidate.endsWith(".go") || candidate.endsWith("_test.go")) continue;
+      if (candidate === normalizedFrom) continue;
+      if (path2.posix.dirname(candidate) === pkgDir) {
+        matches.push(candidate);
+      }
+    }
+    return matches.sort();
+  }
+};
+
+// src/resolvers/js-ts.ts
+import path3 from "node:path";
+var JS_TS_EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs"
+];
+var RESOLUTION_EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".d.ts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".json"
+];
+var JS_TO_TS_EXT_MAP = {
+  ".js": [".ts", ".tsx", ".d.ts", ".js", ".jsx"],
+  ".jsx": [".tsx", ".ts", ".jsx", ".js"],
+  ".mjs": [".mts", ".d.mts", ".mjs"],
+  ".cjs": [".cts", ".d.cts", ".cjs"]
+};
+function tokenizeJsTs(source) {
+  const tokens = [];
+  const len = source.length;
+  let i = 0;
+  while (i < len) {
+    const ch = source[i];
+    if (ch === " " || ch === "	" || ch === "\r" || ch === "\n") {
+      i++;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      i += 2;
+      while (i < len && source[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      i += 2;
+      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i++;
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      i++;
+      let value = "";
+      while (i < len && source[i] !== quote) {
+        if (source[i] === "\\" && i + 1 < len) {
+          value += source[i + 1];
+          i += 2;
+        } else {
+          value += source[i];
+          i++;
+        }
+      }
+      i++;
+      tokens.push({ type: "string", value });
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      let depth = 0;
+      while (i < len) {
+        if (source[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (source[i] === "`" && depth === 0) {
+          i++;
+          break;
+        }
+        if (source[i] === "$" && source[i + 1] === "{") {
+          depth++;
+          i += 2;
+          continue;
+        }
+        if (source[i] === "}" && depth > 0) {
+          depth--;
+          i++;
+          continue;
+        }
+        i++;
+      }
+      tokens.push({ type: "punct", value: "`" });
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let start = i;
+      i++;
+      while (i < len && /[A-Za-z0-9_$]/.test(source[i])) i++;
+      tokens.push({ type: "ident", value: source.slice(start, i) });
+      continue;
+    }
+    tokens.push({ type: "punct", value: ch });
+    i++;
+  }
+  return tokens;
+}
+function addUniqueImport(imports, seen, specifier, isTypeOnly = false) {
+  const key = `${specifier}|${isTypeOnly ? "t" : "v"}`;
+  if (!seen.has(key) && specifier.trim().length > 0) {
+    seen.add(key);
+    imports.push({ specifier, isTypeOnly });
+  }
+}
+function parseJsTsSource(source) {
+  const tokens = tokenizeJsTs(source);
+  const imports = [];
+  const seenImports = /* @__PURE__ */ new Set();
+  const exports = [];
+  const seenExports = /* @__PURE__ */ new Set();
+  const addExport = (name) => {
+    if (name && !seenExports.has(name)) {
+      seenExports.add(name);
+      exports.push(name);
+    }
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const prev = i > 0 ? tokens[i - 1] : void 0;
+    if (tok.type === "ident" && tok.value === "import" && prev?.value !== ".") {
+      const next = tokens[i + 1];
+      if (!next) continue;
+      if (next.type === "punct" && next.value === "(") {
+        const arg = tokens[i + 2];
+        const close = tokens[i + 3];
+        if (arg?.type === "string" && close?.value === ")") {
+          addUniqueImport(imports, seenImports, arg.value, false);
+          i += 3;
+        }
+        continue;
+      }
+      if (next.type === "string") {
+        addUniqueImport(imports, seenImports, next.value, false);
+        i += 1;
+        continue;
+      }
+      let isTypeOnly = false;
+      let j = i + 1;
+      if (tokens[j]?.type === "ident" && tokens[j].value === "type") {
+        isTypeOnly = true;
+        j++;
+      }
+      let braceDepth = 0;
+      const limit = Math.min(tokens.length, i + 200);
+      while (j < limit) {
+        const cur = tokens[j];
+        if (cur.value === "{") braceDepth++;
+        else if (cur.value === "}") braceDepth = Math.max(0, braceDepth - 1);
+        else if (cur.value === ";" && braceDepth === 0) break;
+        else if (braceDepth === 0 && cur.type === "ident" && cur.value === "from" && tokens[j + 1]?.type === "string") {
+          addUniqueImport(imports, seenImports, tokens[j + 1].value, isTypeOnly);
+          i = j + 1;
+          break;
+        }
+        j++;
+      }
+      continue;
+    }
+    if (tok.type === "ident" && tok.value === "require" && prev?.value !== "." && tokens[i + 1]?.value === "(" && tokens[i + 2]?.type === "string" && tokens[i + 3]?.value === ")") {
+      addUniqueImport(imports, seenImports, tokens[i + 2].value, false);
+      i += 3;
+      continue;
+    }
+    if (tok.type === "ident" && tok.value === "export" && prev?.value !== ".") {
+      let j = i + 1;
+      let isTypeOnly = false;
+      if (tokens[j]?.type === "ident" && tokens[j].value === "type") {
+        isTypeOnly = true;
+        j++;
+      }
+      if (tokens[j]?.value === "*") {
+        let k2 = j + 1;
+        if (tokens[k2]?.type === "ident" && tokens[k2].value === "as") {
+          if (tokens[k2 + 1]?.type === "ident") {
+            addExport(tokens[k2 + 1].value);
+          }
+          k2 += 2;
+        }
+        if (tokens[k2]?.type === "ident" && tokens[k2].value === "from" && tokens[k2 + 1]?.type === "string") {
+          addUniqueImport(imports, seenImports, tokens[k2 + 1].value, isTypeOnly);
+          i = k2 + 1;
+        }
+        continue;
+      }
+      if (tokens[j]?.value === "{") {
+        let k2 = j + 1;
+        const exportedNames = [];
+        while (k2 < tokens.length && tokens[k2].value !== "}") {
+          if (tokens[k2].type === "ident" && tokens[k2].value !== "type") {
+            if (tokens[k2 + 1]?.type === "ident" && tokens[k2 + 1].value === "as") {
+              if (tokens[k2 + 2]?.type === "ident") {
+                exportedNames.push(tokens[k2 + 2].value);
+              }
+              k2 += 3;
+              continue;
+            }
+            exportedNames.push(tokens[k2].value);
+          }
+          k2++;
+        }
+        for (const name of exportedNames) addExport(name);
+        if (tokens[k2 + 1]?.type === "ident" && tokens[k2 + 1].value === "from" && tokens[k2 + 2]?.type === "string") {
+          addUniqueImport(imports, seenImports, tokens[k2 + 2].value, isTypeOnly);
+          i = k2 + 2;
+        }
+        continue;
+      }
+      let k = i + 1;
+      let isDefault = false;
+      while (k < tokens.length && tokens[k].type === "ident" && ["default", "declare", "async", "abstract", "const"].includes(tokens[k].value)) {
+        if (tokens[k].value === "default") isDefault = true;
+        if (tokens[k].value === "const" && tokens[k + 1]?.value !== "enum") {
+          break;
+        }
+        k++;
+      }
+      const decl = tokens[k];
+      if (decl?.type === "ident" && ["function", "class", "interface", "type", "enum", "const", "let", "var"].includes(
+        decl.value
+      )) {
+        let nameIdx = k + 1;
+        if (tokens[nameIdx]?.value === "*") nameIdx++;
+        const nameTok = tokens[nameIdx];
+        if (nameTok?.type === "ident") {
+          addExport(nameTok.value);
+        } else if (isDefault) {
+          addExport("default");
+        }
+      } else if (isDefault) {
+        addExport("default");
+      }
+    }
+  }
+  return {
+    language: "typescript/javascript",
+    imports,
+    exports
+  };
+}
+function tryResolveCandidate(candidatePosix, allFiles) {
+  const clean = normalizePosixPath(candidatePosix);
+  if (allFiles.has(clean)) {
+    return clean;
+  }
+  const ext = path3.posix.extname(clean);
+  if (ext && JS_TO_TS_EXT_MAP[ext]) {
+    const stem = clean.slice(0, -ext.length);
+    for (const mappedExt of JS_TO_TS_EXT_MAP[ext]) {
+      const candidate = stem + mappedExt;
+      if (allFiles.has(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  for (const tryExt of RESOLUTION_EXTENSIONS) {
+    const withExt = clean + tryExt;
+    if (allFiles.has(withExt)) {
+      return withExt;
+    }
+  }
+  for (const tryExt of RESOLUTION_EXTENSIONS) {
+    const idx = `${clean}/index${tryExt}`;
+    if (allFiles.has(idx)) {
+      return idx;
+    }
+  }
+  return null;
+}
+var jsTsResolver = {
+  id: "js-ts",
+  extensions: JS_TS_EXTENSIONS,
+  parse(content) {
+    return parseJsTsSource(content);
+  },
+  resolve(specifier, fromFile, ctx) {
+    const cleaned = specifier.split("?")[0].split("#")[0];
+    if (!cleaned) return [];
+    if (cleaned.startsWith(".")) {
+      const fromDir = path3.posix.dirname(normalizePosixPath(fromFile));
+      const joined = path3.posix.normalize(path3.posix.join(fromDir, cleaned));
+      const hit = tryResolveCandidate(joined, ctx.allFiles);
+      return hit ? [hit] : [];
+    }
+    if (ctx.tsconfigPaths) {
+      for (const rule of ctx.tsconfigPaths.paths) {
+        const starIdx = rule.pattern.indexOf("*");
+        if (starIdx === -1) {
+          if (cleaned === rule.pattern) {
+            for (const target of rule.targets) {
+              const joined = path3.posix.normalize(
+                path3.posix.join(ctx.tsconfigPaths.baseUrl, target)
+              );
+              const hit = tryResolveCandidate(joined, ctx.allFiles);
+              if (hit) return [hit];
+            }
+          }
+        } else {
+          const prefix = rule.pattern.slice(0, starIdx);
+          const suffix = rule.pattern.slice(starIdx + 1);
+          if (cleaned.startsWith(prefix) && cleaned.endsWith(suffix) && cleaned.length >= prefix.length + suffix.length) {
+            const matched = cleaned.slice(prefix.length, cleaned.length - suffix.length);
+            for (const target of rule.targets) {
+              const replaced = target.replace("*", matched);
+              const joined = path3.posix.normalize(
+                path3.posix.join(ctx.tsconfigPaths.baseUrl, replaced)
+              );
+              const hit = tryResolveCandidate(joined, ctx.allFiles);
+              if (hit) return [hit];
+            }
+          }
+        }
+      }
+      if (ctx.tsconfigPaths.baseUrl && ctx.tsconfigPaths.baseUrl !== ".") {
+        const joined = path3.posix.normalize(
+          path3.posix.join(ctx.tsconfigPaths.baseUrl, cleaned)
+        );
+        const hit = tryResolveCandidate(joined, ctx.allFiles);
+        if (hit) return [hit];
+      }
+    }
+    if (ctx.workspacePackages) {
+      const exactEntry = ctx.workspacePackages.get(cleaned);
+      if (exactEntry) {
+        const hit = tryResolveCandidate(exactEntry, ctx.allFiles);
+        if (hit) return [hit];
+      }
+      for (const [pkgName, entryPath] of ctx.workspacePackages.entries()) {
+        if (cleaned.startsWith(`${pkgName}/`)) {
+          const sub = cleaned.slice(pkgName.length + 1);
+          const pkgRoot = path3.posix.dirname(entryPath);
+          const hit = tryResolveCandidate(path3.posix.join(pkgRoot, sub), ctx.allFiles) ?? tryResolveCandidate(path3.posix.join(pkgRoot, "src", sub), ctx.allFiles);
+          if (hit) return [hit];
+        }
+      }
+    }
+    return [];
+  }
+};
+
+// src/resolvers/python.ts
+import path4 from "node:path";
+function stripPythonCommentsAndDocstrings(source) {
+  const withoutTriple = source.replace(/("""[\s\S]*?"""|'''[\s\S]*?''')/g, "");
+  return withoutTriple.split("\n").map((line) => {
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === "'" && !inDouble) inSingle = !inSingle;
+      else if (ch === '"' && !inSingle) inDouble = !inDouble;
+      else if (ch === "#" && !inSingle && !inDouble) {
+        return line.slice(0, i);
+      }
+    }
+    return line;
+  }).join("\n");
+}
+var pythonResolver = {
+  id: "python",
+  extensions: [".py"],
+  parse(content) {
+    const clean = stripPythonCommentsAndDocstrings(content);
+    const imports = [];
+    const seenImports = /* @__PURE__ */ new Set();
+    const exports = [];
+    const seenExports = /* @__PURE__ */ new Set();
+    const addImp = (spec) => {
+      const trimmed = spec.trim();
+      if (trimmed && !seenImports.has(trimmed)) {
+        seenImports.add(trimmed);
+        imports.push({ specifier: trimmed });
+      }
+    };
+    const lines = clean.split("\n");
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      const fromMatch = /^from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$/.exec(
+        line
+      );
+      if (fromMatch) {
+        const mod = fromMatch[1];
+        const importedList = fromMatch[2].replace(/[()]/g, "");
+        addImp(mod);
+        if (/^\.+$/.test(mod)) {
+          for (const part of importedList.split(",")) {
+            const name = part.trim().split(/\s+as\s+/)[0]?.trim();
+            if (name && name !== "*") {
+              addImp(`${mod}${name}`);
+            }
+          }
+        }
+        continue;
+      }
+      const importMatch = /^import\s+(.+)$/.exec(line);
+      if (importMatch) {
+        for (const part of importMatch[1].split(",")) {
+          const mod = part.trim().split(/\s+as\s+/)[0]?.trim();
+          if (mod) addImp(mod);
+        }
+        continue;
+      }
+      const exportMatch = /^(?:async\s+def|def|class)\s+([A-Za-z][A-Za-z0-9_]*)\b/.exec(rawLine);
+      if (exportMatch && !exportMatch[1].startsWith("_")) {
+        const name = exportMatch[1];
+        if (!seenExports.has(name)) {
+          seenExports.add(name);
+          exports.push(name);
+        }
+      }
+    }
+    return {
+      language: "python",
+      imports,
+      exports
+    };
+  },
+  resolve(specifier, fromFile, ctx) {
+    const normalizedFrom = normalizePosixPath(fromFile);
+    const fromDir = path4.posix.dirname(normalizedFrom);
+    const tryPythonPath = (basePath) => {
+      const clean = normalizePosixPath(basePath);
+      if (ctx.allFiles.has(`${clean}.py`)) return `${clean}.py`;
+      if (ctx.allFiles.has(`${clean}/__init__.py`)) return `${clean}/__init__.py`;
+      return null;
+    };
+    const relMatch = /^(\.+)(.*)$/.exec(specifier);
+    if (relMatch) {
+      const dots = relMatch[1].length;
+      const rest = relMatch[2];
+      let targetDir = fromDir;
+      for (let i = 1; i < dots; i++) {
+        targetDir = path4.posix.dirname(targetDir);
+      }
+      if (!rest) {
+        const initPath = normalizePosixPath(path4.posix.join(targetDir, "__init__.py"));
+        return ctx.allFiles.has(initPath) ? [initPath] : [];
+      }
+      const relSub = rest.replace(/\./g, "/");
+      const hit = tryPythonPath(path4.posix.join(targetDir, relSub));
+      return hit ? [hit] : [];
+    }
+    const modPath = specifier.replace(/\./g, "/");
+    const direct = tryPythonPath(modPath) ?? tryPythonPath(path4.posix.join("src", modPath));
+    return direct ? [direct] : [];
+  }
+};
+
+// src/resolvers/rust.ts
+import path5 from "node:path";
+function stripRustComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+}
+var rustResolver = {
+  id: "rust",
+  extensions: [".rs"],
+  parse(content) {
+    const clean = stripRustComments(content);
+    const imports = [];
+    const seen = /* @__PURE__ */ new Set();
+    const exports = [];
+    const seenExports = /* @__PURE__ */ new Set();
+    const addImp = (spec) => {
+      if (spec && !seen.has(spec)) {
+        seen.add(spec);
+        imports.push({ specifier: spec });
+      }
+    };
+    const modRe = /\b(?:pub(?:\([^)]*\))?\s+)?mod\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;/g;
+    let m;
+    while ((m = modRe.exec(clean)) !== null) {
+      addImp(`mod:${m[1]}`);
+    }
+    const useRe = /\b(?:pub(?:\([^)]*\))?\s+)?use\s+((?:crate|super|self)(?:::[a-zA-Z0-9_]+)+)/g;
+    while ((m = useRe.exec(clean)) !== null) {
+      addImp(m[1]);
+    }
+    const pubRe = /^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b/gm;
+    while ((m = pubRe.exec(clean)) !== null) {
+      const sym = m[1];
+      if (!seenExports.has(sym)) {
+        seenExports.add(sym);
+        exports.push(sym);
+      }
+    }
+    return {
+      language: "rust",
+      imports,
+      exports
+    };
+  },
+  resolve(specifier, fromFile, ctx) {
+    const normalizedFrom = normalizePosixPath(fromFile);
+    const fromDir = path5.posix.dirname(normalizedFrom);
+    const tryRustMod = (dir, modName) => {
+      const fileCandidate = normalizePosixPath(path5.posix.join(dir, `${modName}.rs`));
+      if (ctx.allFiles.has(fileCandidate)) return fileCandidate;
+      const modCandidate = normalizePosixPath(path5.posix.join(dir, modName, "mod.rs"));
+      if (ctx.allFiles.has(modCandidate)) return modCandidate;
+      return null;
+    };
+    if (specifier.startsWith("mod:")) {
+      const modName = specifier.slice(4);
+      const hit = tryRustMod(fromDir, modName);
+      return hit ? [hit] : [];
+    }
+    const parts = specifier.split("::");
+    if (parts[0] === "crate" && parts.length >= 2) {
+      const srcIdx = normalizedFrom.indexOf("src/");
+      const crateSrc = srcIdx >= 0 ? normalizedFrom.slice(0, srcIdx + 3) : "src";
+      for (let len = parts.length - 1; len >= 1; len--) {
+        const segs = parts.slice(1, len + 1);
+        const modName = segs[segs.length - 1];
+        const parent = path5.posix.join(crateSrc, ...segs.slice(0, -1));
+        const hit = tryRustMod(parent, modName);
+        if (hit && hit !== normalizedFrom) return [hit];
+      }
+    }
+    if (parts[0] === "super" && parts.length >= 2) {
+      const parentDir = path5.posix.dirname(fromDir);
+      const hit = tryRustMod(parentDir, parts[1]);
+      if (hit && hit !== normalizedFrom) return [hit];
+    }
+    return [];
+  }
+};
+
+// src/resolvers/index.ts
+var BUILTIN_RESOLVERS = [
+  jsTsResolver,
+  pythonResolver,
+  goResolver,
+  rustResolver,
+  csharpResolver
+];
+var EXTENSION_MAP = /* @__PURE__ */ new Map();
+for (const resolver of BUILTIN_RESOLVERS) {
+  for (const ext of resolver.extensions) {
+    EXTENSION_MAP.set(ext.toLowerCase(), resolver);
+  }
+}
+function getResolverForFile(filePath) {
+  const ext = path6.posix.extname(filePath.replace(/\\/g, "/")).toLowerCase();
+  return EXTENSION_MAP.get(ext) ?? null;
+}
+
+// src/graph.ts
+function stripJsonCommentsAndTrailingCommas(raw) {
+  let out = "";
+  let inString = false;
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (inString) {
+      out += ch;
+      if (ch === "\\" && i + 1 < raw.length) {
+        out += raw[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '"') inString = false;
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "/" && raw[i + 1] === "/") {
+      i += 2;
+      while (i < raw.length && raw[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && raw[i + 1] === "*") {
+      i += 2;
+      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) i++;
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out.replace(/,\s*([}\]])/g, "$1");
+}
+function loadTsConfigPaths(allFiles, readFile) {
+  const candidates = ["tsconfig.json", "tsconfig.base.json", "jsconfig.json"];
+  for (const cfgFile of candidates) {
+    if (!allFiles.has(cfgFile)) continue;
+    const raw = readFile(cfgFile);
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(raw));
+      const baseUrl = normalizePosixPath(parsed.compilerOptions?.baseUrl ?? ".");
+      const rawPaths = parsed.compilerOptions?.paths ?? {};
+      const paths = Object.entries(rawPaths).map(([pattern, targets]) => ({
+        pattern,
+        targets: Array.isArray(targets) ? targets : []
+      }));
+      if (paths.length > 0 || baseUrl !== ".") {
+        return { baseUrl, paths };
+      }
+    } catch {
+    }
+  }
+  return void 0;
+}
+function loadGoModulePath(allFiles, readFile) {
+  if (!allFiles.has("go.mod")) return null;
+  const raw = readFile("go.mod");
+  if (!raw) return null;
+  const match = /^\s*module\s+([^\s]+)/m.exec(raw);
+  return match ? match[1] : null;
+}
+function loadWorkspacePackages(allFiles, readFile) {
+  const map = /* @__PURE__ */ new Map();
+  for (const file of allFiles) {
+    if (file === "package.json" || !file.endsWith("/package.json")) continue;
+    if (file.includes("node_modules/")) continue;
+    const raw = readFile(file);
+    if (!raw) continue;
+    try {
+      const pkg = JSON.parse(raw);
+      if (!pkg.name) continue;
+      const pkgDir = path7.posix.dirname(file);
+      const preferredEntries = [
+        path7.posix.join(pkgDir, "src/index.ts"),
+        path7.posix.join(pkgDir, "src/index.tsx"),
+        path7.posix.join(pkgDir, "src/index.js"),
+        path7.posix.join(pkgDir, "index.ts"),
+        path7.posix.join(pkgDir, "index.js")
+      ];
+      let chosen = preferredEntries.find((candidate) => allFiles.has(candidate));
+      if (!chosen && typeof pkg.main === "string") {
+        chosen = normalizePosixPath(path7.posix.join(pkgDir, pkg.main));
+      }
+      if (chosen) {
+        map.set(pkg.name, chosen);
+      }
+    } catch {
+    }
+  }
+  return map;
+}
+function buildCSharpNamespaceMap(allFiles, readFile) {
+  const csFiles = Array.from(allFiles).filter((f) => f.endsWith(".cs"));
+  if (csFiles.length === 0) return void 0;
+  const map = /* @__PURE__ */ new Map();
+  for (const file of csFiles) {
+    const content = readFile(file);
+    if (!content) continue;
+    const ns = extractCSharpNamespace(content);
+    if (!ns) continue;
+    const list = map.get(ns) ?? [];
+    list.push(file);
+    map.set(ns, list);
+  }
+  return map;
+}
+function buildDependencyGraph(repoRoot, allFiles, readFile) {
+  const importsMap = /* @__PURE__ */ new Map();
+  const dependentsMap = /* @__PURE__ */ new Map();
+  const exportsMap = /* @__PURE__ */ new Map();
+  const languageMap = /* @__PURE__ */ new Map();
+  const ctx = {
+    repoRoot,
+    allFiles,
+    readFile,
+    tsconfigPaths: loadTsConfigPaths(allFiles, readFile),
+    goModulePath: loadGoModulePath(allFiles, readFile),
+    workspacePackages: loadWorkspacePackages(allFiles, readFile),
+    csharpNamespaceMap: buildCSharpNamespaceMap(allFiles, readFile)
+  };
+  for (const file of allFiles) {
+    const resolver = getResolverForFile(file);
+    if (!resolver) continue;
+    const content = readFile(file);
+    if (content === null) continue;
+    const parsed = resolver.parse(content, file);
+    languageMap.set(file, parsed.language);
+    exportsMap.set(file, parsed.exports);
+    const edges = [];
+    const seenTargets = /* @__PURE__ */ new Set();
+    for (const imp of parsed.imports) {
+      const resolvedTargets = resolver.resolve(imp.specifier, file, ctx);
+      for (const target of resolvedTargets) {
+        if (target === file || seenTargets.has(target)) continue;
+        seenTargets.add(target);
+        edges.push({
+          from: file,
+          to: target,
+          specifier: imp.specifier,
+          isTypeOnly: imp.isTypeOnly
+        });
+        let depSet = dependentsMap.get(target);
+        if (!depSet) {
+          depSet = /* @__PURE__ */ new Set();
+          dependentsMap.set(target, depSet);
+        }
+        depSet.add(file);
+      }
+    }
+    importsMap.set(file, edges);
+  }
+  return {
+    importsMap,
+    dependentsMap,
+    exportsMap,
+    languageMap
+  };
+}
+function findStronglyConnectedComponents(nodes, adjacency) {
+  let indexCounter = 0;
+  const indices = /* @__PURE__ */ new Map();
+  const lowlink = /* @__PURE__ */ new Map();
+  const onStack = /* @__PURE__ */ new Set();
+  const stack = [];
+  const components = [];
+  const sortedNodes = [...nodes].sort();
+  function strongConnect(v) {
+    indices.set(v, indexCounter);
+    lowlink.set(v, indexCounter);
+    indexCounter++;
+    stack.push(v);
+    onStack.add(v);
+    const neighbors = [...adjacency.get(v) ?? []].sort();
+    for (const w of neighbors) {
+      if (!indices.has(w)) {
+        strongConnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)));
+      }
+    }
+    if (lowlink.get(v) === indices.get(v)) {
+      const scc = [];
+      let w;
+      do {
+        w = stack.pop();
+        onStack.delete(w);
+        scc.push(w);
+      } while (w !== v);
+      scc.sort();
+      components.push(scc);
+    }
+  }
+  for (const node of sortedNodes) {
+    if (!indices.has(node)) {
+      strongConnect(node);
+    }
+  }
+  return components;
+}
+function computeTopologicalOrder(changedFiles, graph) {
+  const fileMap = /* @__PURE__ */ new Map();
+  for (const f of changedFiles) {
+    fileMap.set(normalizePosixPath(f.path), f);
+  }
+  const allChangedPaths = Array.from(fileMap.keys());
+  const changedSet = new Set(allChangedPaths);
+  const reviewablePaths = [];
+  const generatedPaths = [];
+  for (const p of allChangedPaths) {
+    if (classifyLayer(p) === "generated") {
+      generatedPaths.push(p);
+    } else {
+      reviewablePaths.push(p);
+    }
+  }
+  generatedPaths.sort();
+  const reviewableSet = new Set(reviewablePaths);
+  const internalEdges = [];
+  const importAdj = /* @__PURE__ */ new Map();
+  for (const p of reviewablePaths) {
+    const edges = graph.importsMap.get(p) ?? [];
+    const targets = [];
+    for (const edge of edges) {
+      if (reviewableSet.has(edge.to)) {
+        internalEdges.push(edge);
+        targets.push(edge.to);
+      }
+    }
+    importAdj.set(p, targets);
+  }
+  const sccs = findStronglyConnectedComponents(reviewablePaths, importAdj);
+  const nodeToScc = /* @__PURE__ */ new Map();
+  const cycles = [];
+  const fileToCycleId = /* @__PURE__ */ new Map();
+  sccs.forEach((members, sccIdx) => {
+    for (const m of members) {
+      nodeToScc.set(m, sccIdx);
+    }
+    if (members.length > 1) {
+      const cycleId = cycles.length + 1;
+      cycles.push({ id: cycleId, files: members });
+      for (const m of members) {
+        fileToCycleId.set(m, cycleId);
+      }
+    }
+  });
+  const sccNext = /* @__PURE__ */ new Map();
+  const inDegree = /* @__PURE__ */ new Map();
+  for (let i = 0; i < sccs.length; i++) {
+    sccNext.set(i, /* @__PURE__ */ new Set());
+    inDegree.set(i, 0);
+  }
+  for (const edge of internalEdges) {
+    const fromScc = nodeToScc.get(edge.from);
+    const toScc = nodeToScc.get(edge.to);
+    if (fromScc === toScc) continue;
+    const nextSet = sccNext.get(toScc);
+    if (!nextSet.has(fromScc)) {
+      nextSet.add(fromScc);
+      inDegree.set(fromScc, (inDegree.get(fromScc) ?? 0) + 1);
+    }
+  }
+  const filePriorityKey = (p) => {
+    const info = fileMap.get(p);
+    const layerRank = getLayerRank(classifyLayer(p));
+    const totalDependents = graph.dependentsMap.get(p)?.size ?? 0;
+    const inDiffDependents = Array.from(graph.dependentsMap.get(p) ?? []).filter(
+      (d) => changedSet.has(d)
+    ).length;
+    const fanIn = inDiffDependents * 3 + totalDependents;
+    const churn = info.additions + info.deletions;
+    return { layerRank, fanIn, churn, path: p };
+  };
+  const compareFile = (a, b) => {
+    const ka = filePriorityKey(a);
+    const kb = filePriorityKey(b);
+    if (ka.layerRank !== kb.layerRank) return ka.layerRank - kb.layerRank;
+    if (ka.fanIn !== kb.fanIn) return kb.fanIn - ka.fanIn;
+    if (ka.churn !== kb.churn) return ka.churn - kb.churn;
+    return ka.path.localeCompare(kb.path);
+  };
+  const sccPriorityKey = (sccIdx) => {
+    const members = sccs[sccIdx];
+    let minLayerRank = Number.POSITIVE_INFINITY;
+    let maxFanIn = 0;
+    let totalChurn = 0;
+    for (const m of members) {
+      const k = filePriorityKey(m);
+      if (k.layerRank < minLayerRank) minLayerRank = k.layerRank;
+      if (k.fanIn > maxFanIn) maxFanIn = k.fanIn;
+      totalChurn += k.churn;
+    }
+    return {
+      minLayerRank,
+      maxFanIn,
+      totalChurn,
+      firstPath: members[0]
+    };
+  };
+  const compareScc = (a, b) => {
+    const ka = sccPriorityKey(a);
+    const kb = sccPriorityKey(b);
+    if (ka.minLayerRank !== kb.minLayerRank) return ka.minLayerRank - kb.minLayerRank;
+    if (ka.maxFanIn !== kb.maxFanIn) return kb.maxFanIn - ka.maxFanIn;
+    if (ka.totalChurn !== kb.totalChurn) return ka.totalChurn - kb.totalChurn;
+    return ka.firstPath.localeCompare(kb.firstPath);
+  };
+  const ready = [];
+  for (let i = 0; i < sccs.length; i++) {
+    if ((inDegree.get(i) ?? 0) === 0) {
+      ready.push(i);
+    }
+  }
+  const orderedPaths = [];
+  while (ready.length > 0) {
+    ready.sort(compareScc);
+    const current = ready.shift();
+    const members = [...sccs[current]].sort(compareFile);
+    orderedPaths.push(...members);
+    for (const nextScc of sccNext.get(current) ?? []) {
+      const deg = (inDegree.get(nextScc) ?? 1) - 1;
+      inDegree.set(nextScc, deg);
+      if (deg === 0) {
+        ready.push(nextScc);
+      }
+    }
+  }
+  orderedPaths.push(...generatedPaths);
+  return {
+    orderedPaths,
+    cycles,
+    fileToCycleId,
+    internalEdges
+  };
+}
+function countDependencyInversions(order, internalEdges) {
+  const pos = /* @__PURE__ */ new Map();
+  order.forEach((p, idx) => pos.set(p, idx));
+  let inversions = 0;
+  for (const edge of internalEdges) {
+    const consumerPos = pos.get(edge.from);
+    const depPos = pos.get(edge.to);
+    if (consumerPos !== void 0 && depPos !== void 0 && consumerPos < depPos) {
+      inversions++;
+    }
+  }
+  return inversions;
+}
+function computeBlastRadius(changedPaths, graph, maxDepth = 2) {
+  const visitedDistance = /* @__PURE__ */ new Map();
+  const directTriggers = /* @__PURE__ */ new Map();
+  const queue = [];
+  for (const changed of changedPaths) {
+    const directDeps = graph.dependentsMap.get(changed);
+    if (!directDeps) continue;
+    for (const dep of directDeps) {
+      if (changedPaths.has(dep)) continue;
+      let triggers = directTriggers.get(dep);
+      if (!triggers) {
+        triggers = /* @__PURE__ */ new Set();
+        directTriggers.set(dep, triggers);
+      }
+      triggers.add(changed);
+      if (!visitedDistance.has(dep)) {
+        visitedDistance.set(dep, 1);
+        queue.push({ file: dep, distance: 1, rootChanged: changed });
+      }
+    }
+  }
+  let head = 0;
+  while (head < queue.length) {
+    const { file, distance, rootChanged } = queue[head++];
+    if (distance >= maxDepth) continue;
+    const nextDeps = graph.dependentsMap.get(file);
+    if (!nextDeps) continue;
+    for (const next of nextDeps) {
+      if (changedPaths.has(next)) continue;
+      if (!visitedDistance.has(next)) {
+        visitedDistance.set(next, distance + 1);
+        const triggers = directTriggers.get(next) ?? /* @__PURE__ */ new Set();
+        triggers.add(rootChanged);
+        directTriggers.set(next, triggers);
+        queue.push({ file: next, distance: distance + 1, rootChanged });
+      }
+    }
+  }
+  const entries = [];
+  for (const [file, distance] of visitedDistance.entries()) {
+    entries.push({
+      path: file,
+      directDepsChanged: Array.from(directTriggers.get(file) ?? []).sort(),
+      distance,
+      layer: classifyLayer(file)
+    });
+  }
+  entries.sort((a, b) => {
+    if (a.distance !== b.distance) return a.distance - b.distance;
+    if (a.directDepsChanged.length !== b.directDepsChanged.length) {
+      return b.directDepsChanged.length - a.directDepsChanged.length;
+    }
+    const rankDiff = getLayerRank(a.layer) - getLayerRank(b.layer);
+    if (rankDiff !== 0) return rankDiff;
+    return a.path.localeCompare(b.path);
+  });
+  return entries;
+}
+
+// src/analyzer.ts
+function buildStepReason(step, cycleFiles) {
+  if (step.generated) {
+    return "Generated artifact or lockfile \u2014 safe to skim last";
+  }
+  if (step.cycleId !== null && cycleFiles.length > 1) {
+    const others = cycleFiles.filter((f) => f !== step.path).map((f) => path8.posix.basename(f)).slice(0, 3);
+    return `Circular dependency group with ${others.join(", ")}`;
+  }
+  const parts = [];
+  if (step.dependedByInDiff.length > 0 && step.dependsOnInDiff.length === 0) {
+    parts.push(
+      `Foundation \u2014 imported by ${step.dependedByInDiff.length} changed ${step.dependedByInDiff.length === 1 ? "file" : "files"}`
+    );
+  } else if (step.dependsOnInDiff.length > 0) {
+    const depNames = step.dependsOnInDiff.slice(0, 2).map((p) => path8.posix.basename(p));
+    const extra = step.dependsOnInDiff.length > 2 ? ` +${step.dependsOnInDiff.length - 2} more` : "";
+    parts.push(`Builds on ${depNames.join(", ")}${extra}`);
+  } else {
+    parts.push(LAYER_METADATA[step.layer].label);
+  }
+  if (step.untouchedDependentsCount > 0) {
+    parts.push(
+      `impacts ${step.untouchedDependentsCount} untouched ${step.untouchedDependentsCount === 1 ? "file" : "files"}`
+    );
+  }
+  return parts.join(" \u2022 ");
+}
+function getPhaseBucket(layer) {
+  switch (layer) {
+    case "config":
+    case "types":
+      return {
+        id: "foundations",
+        order: 0,
+        title: "Foundations, Config & Contracts",
+        description: "Schemas, manifests, and shared types imported by downstream modules."
+      };
+    case "core":
+      return {
+        id: "core",
+        order: 1,
+        title: "Core Logic & Domain",
+        description: "Core modules and internal utilities in bottom-up dependency order."
+      };
+    case "service":
+    case "ui":
+      return {
+        id: "integration",
+        order: 2,
+        title: "Services, Handlers & UI",
+        description: "Application workflows, API handlers, UI components, and entrypoints."
+      };
+    case "test":
+    case "docs":
+      return {
+        id: "verification",
+        order: 3,
+        title: "Tests & Documentation",
+        description: "Automated tests verifying the changes above, plus docs."
+      };
+    case "generated":
+      return {
+        id: "generated",
+        order: 4,
+        title: "Generated & Lockfiles",
+        description: "Auto-generated artifacts and lockfiles placed last."
+      };
+  }
+}
+function groupStepsIntoPhases(steps) {
+  const phases = [];
+  for (const step of steps) {
+    const bucket = getPhaseBucket(step.layer);
+    const current = phases[phases.length - 1];
+    if (!current) {
+      phases.push({
+        id: bucket.id,
+        title: bucket.title,
+        description: bucket.description,
+        steps: [step],
+        _order: bucket.order
+      });
+      continue;
+    }
+    if (bucket.order <= current._order) {
+      current.steps.push(step);
+    } else {
+      phases.push({
+        id: bucket.id,
+        title: bucket.title,
+        description: bucket.description,
+        steps: [step],
+        _order: bucket.order
+      });
+    }
+  }
+  return phases.map((p, idx) => ({
+    id: p.id,
+    title: `${idx + 1}. ${p.title}`,
+    description: p.description,
+    steps: p.steps
+  }));
+}
+function analyzeChangedFiles(params) {
+  const {
+    repoRoot,
+    refSpec,
+    changedFiles,
+    allFiles,
+    readFile,
+    maxBlastRadiusDepth = 2
+  } = params;
+  const effectiveAllFiles = new Set(allFiles);
+  const changedByPath = /* @__PURE__ */ new Map();
+  for (const cf of changedFiles) {
+    const norm = normalizePosixPath(cf.path);
+    const normalizedInput = { ...cf, path: norm };
+    changedByPath.set(norm, normalizedInput);
+    if (cf.status !== "D") {
+      effectiveAllFiles.add(norm);
+    }
+  }
+  const graph = buildDependencyGraph(repoRoot, effectiveAllFiles, readFile);
+  const normalizedChangedList = Array.from(changedByPath.values());
+  const topo = computeTopologicalOrder(normalizedChangedList, graph);
+  const changedSet = new Set(changedByPath.keys());
+  const blastRadius = computeBlastRadius(changedSet, graph, maxBlastRadiusDepth);
+  const dependsOnInDiffMap = /* @__PURE__ */ new Map();
+  const dependedByInDiffMap = /* @__PURE__ */ new Map();
+  for (const edge of topo.internalEdges) {
+    const deps = dependsOnInDiffMap.get(edge.from) ?? [];
+    deps.push(edge.to);
+    dependsOnInDiffMap.set(edge.from, deps);
+    const rev = dependedByInDiffMap.get(edge.to) ?? [];
+    rev.push(edge.from);
+    dependedByInDiffMap.set(edge.to, rev);
+  }
+  const cycleById = /* @__PURE__ */ new Map();
+  for (const c of topo.cycles) {
+    cycleById.set(c.id, c.files);
+  }
+  const steps = topo.orderedPaths.map((filePath, idx) => {
+    const input = changedByPath.get(filePath);
+    const layer = classifyLayer(filePath);
+    const generated = isGeneratedFile(filePath);
+    const allDependents = graph.dependentsMap.get(filePath) ?? /* @__PURE__ */ new Set();
+    const untouchedDependentsCount = Array.from(allDependents).filter(
+      (d) => !changedSet.has(d)
+    ).length;
+    const cycleId = topo.fileToCycleId.get(filePath) ?? null;
+    const dependsOnInDiff = (dependsOnInDiffMap.get(filePath) ?? []).sort();
+    const dependedByInDiff = (dependedByInDiffMap.get(filePath) ?? []).sort();
+    const estimatedMinutes2 = estimateReadingMinutes(
+      input.additions,
+      input.deletions,
+      generated,
+      input.binary
+    );
+    const baseStep = {
+      index: idx + 1,
+      path: filePath,
+      oldPath: input.oldPath,
+      status: input.status,
+      additions: input.additions,
+      deletions: input.deletions,
+      binary: input.binary,
+      generated,
+      layer,
+      language: graph.languageMap.get(filePath) ?? null,
+      cycleId,
+      dependsOnInDiff,
+      dependedByInDiff,
+      untouchedDependentsCount,
+      exportedSymbols: (graph.exportsMap.get(filePath) ?? []).slice(0, 8),
+      estimatedMinutes: estimatedMinutes2,
+      diffText: input.diffText
+    };
+    return {
+      ...baseStep,
+      reason: buildStepReason(baseStep, cycleId ? cycleById.get(cycleId) ?? [] : [])
+    };
+  });
+  const alphabeticalOrder = [...changedSet].sort((a, b) => a.localeCompare(b));
+  const alphabeticalInversions = countDependencyInversions(
+    alphabeticalOrder,
+    topo.internalEdges
+  );
+  const remainingInversions = countDependencyInversions(
+    topo.orderedPaths,
+    topo.internalEdges
+  );
+  const totalAdditions = steps.reduce((acc, s) => acc + s.additions, 0);
+  const totalDeletions = steps.reduce((acc, s) => acc + s.deletions, 0);
+  const generatedFiles = steps.filter((s) => s.generated).length;
+  const reviewableFiles = steps.length - generatedFiles;
+  const estimatedMinutes = Math.max(
+    steps.length > 0 ? 1 : 0,
+    Math.round(steps.reduce((acc, s) => acc + s.estimatedMinutes, 0))
+  );
+  const highImpactFiles = steps.filter(
+    (s) => !s.generated && (s.dependedByInDiff.length + s.untouchedDependentsCount >= 3 || s.untouchedDependentsCount >= 2)
+  ).map((s) => s.path);
+  return {
+    repoRoot,
+    refSpec,
+    generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    totalFiles: steps.length,
+    reviewableFiles,
+    generatedFiles,
+    totalAdditions,
+    totalDeletions,
+    estimatedMinutes,
+    steps,
+    phases: groupStepsIntoPhases(steps),
+    edges: topo.internalEdges,
+    cycles: topo.cycles,
+    blastRadius,
+    highImpactFiles,
+    alphabeticalInversions,
+    remainingInversions
+  };
+}
+function analyzeDiff(options = {}) {
+  const cwd = options.cwd ?? process.cwd();
+  const repoRoot = getRepoRoot(cwd);
+  const trackedFiles = getTrackedFiles(repoRoot);
+  const { files, refSpec } = getChangedFilesFromGit(repoRoot, options);
+  const readFile = createRepoFileReader(repoRoot, options);
+  return analyzeChangedFiles({
+    repoRoot,
+    refSpec,
+    changedFiles: files,
+    allFiles: trackedFiles,
+    readFile,
+    maxBlastRadiusDepth: options.maxBlastRadiusDepth
+  });
+}
+
+// src/formatters/markdown.ts
+import { createHash } from "node:crypto";
+import path9 from "node:path";
+var STICKY_COMMENT_MARKER = "<!-- difforder:sticky -->";
+function getGitHubDiffAnchor(filePath) {
+  const digest = createHash("sha256").update(filePath, "utf8").digest("hex");
+  return `diff-${digest}`;
+}
+function escapeMermaidLabel(text) {
+  return text.replace(/"/g, "'").replace(/[<>]/g, "");
+}
+function buildMermaidDiagram(result, maxNodes) {
+  const reviewableSteps = result.steps.filter((s) => !s.generated);
+  if (reviewableSteps.length === 0) return null;
+  const shownSteps = reviewableSteps.slice(0, maxNodes);
+  const shownSet = new Set(shownSteps.map((s) => s.path));
+  const idMap = /* @__PURE__ */ new Map();
+  shownSteps.forEach((s, i) => idMap.set(s.path, `N${i + 1}`));
+  const lines = [];
+  lines.push("```mermaid");
+  lines.push("flowchart LR");
+  lines.push("  classDef config fill:#f3e8ff,stroke:#9333ea,color:#3b0764;");
+  lines.push("  classDef types fill:#dbeafe,stroke:#2563eb,color:#1e3a8a;");
+  lines.push("  classDef core fill:#cffafe,stroke:#0891b2,color:#164e63;");
+  lines.push("  classDef service fill:#d1fae5,stroke:#059669,color:#064e3b;");
+  lines.push("  classDef ui fill:#fef3c7,stroke:#d97706,color:#78350f;");
+  lines.push("  classDef test fill:#fce7f3,stroke:#db2777,color:#831843;");
+  lines.push("  classDef docs fill:#f1f5f9,stroke:#64748b,color:#334155;");
+  lines.push("  classDef blast fill:#fff7ed,stroke:#ea580c,stroke-dasharray: 4 3,color:#7c2d12;");
+  for (const step of shownSteps) {
+    const id = idMap.get(step.path);
+    const label = escapeMermaidLabel(`${step.index}. ${path9.posix.basename(step.path)}`);
+    lines.push(`  ${id}["${label}"]:::${step.layer}`);
+  }
+  let edgeCount = 0;
+  for (const edge of result.edges) {
+    if (!shownSet.has(edge.from) || !shownSet.has(edge.to)) continue;
+    const depId = idMap.get(edge.to);
+    const consumerId = idMap.get(edge.from);
+    const arrow = edge.isTypeOnly ? "-.->" : "-->";
+    lines.push(`  ${depId} ${arrow} ${consumerId}`);
+    edgeCount++;
+  }
+  const directBlast = result.blastRadius.filter((b) => b.distance === 1).slice(0, 5);
+  directBlast.forEach((entry, idx) => {
+    const bId = `B${idx + 1}`;
+    const label = escapeMermaidLabel(`untouched: ${path9.posix.basename(entry.path)}`);
+    lines.push(`  ${bId}["${label}"]:::blast`);
+    for (const dep of entry.directDepsChanged) {
+      const depId = idMap.get(dep);
+      if (depId) {
+        lines.push(`  ${depId} -.-> ${bId}`);
+        edgeCount++;
+      }
+    }
+  });
+  if (edgeCount === 0 && shownSteps.length > 1) {
+    for (let i = 0; i < shownSteps.length - 1; i++) {
+      lines.push(`  N${i + 1} -.-> N${i + 2}`);
+    }
+  }
+  lines.push("```");
+  return lines.join("\n");
+}
+function formatFileLink(filePath, prUrl) {
+  if (!prUrl) {
+    return `\`${filePath}\``;
+  }
+  const cleanUrl = prUrl.replace(/\/+$/, "");
+  const anchor = getGitHubDiffAnchor(filePath);
+  return `[\`${filePath}\`](${cleanUrl}/files#${anchor})`;
+}
+function formatMarkdown(result, options = {}) {
+  const {
+    prUrl,
+    includeMermaid = true,
+    maxMermaidNodes = 25,
+    maxBlastRadius = 15,
+    includeStickyMarker = true
+  } = options;
+  const lines = [];
+  if (includeStickyMarker) {
+    lines.push(STICKY_COMMENT_MARKER);
+  }
+  lines.push("## Guided Review Order (`difforder`)");
+  lines.push("");
+  if (result.totalFiles === 0) {
+    lines.push("_No changed files detected in this diff._");
+    return lines.join("\n");
+  }
+  const inversionText = result.alphabeticalInversions > 0 ? `**${result.alphabeticalInversions} \u2192 ${result.remainingInversions}** backwards reads eliminated` : "**0** dependency inversions";
+  lines.push(
+    `| Files | Diff Size | Est. Review | Alphabetical Inversions | Blast Radius |`
+  );
+  lines.push(`| :---: | :---: | :---: | :---: | :---: |`);
+  lines.push(
+    `| **${result.totalFiles}** (${result.reviewableFiles} core) | \`+${result.totalAdditions}\` / \`-${result.totalDeletions}\` | **~${result.estimatedMinutes} min** | ${inversionText} | **${result.blastRadius.length}** untouched |`
+  );
+  lines.push("");
+  if (result.cycles.length > 0) {
+    lines.push(
+      `> **Note:** Detected **${result.cycles.length}** circular dependency ${result.cycles.length === 1 ? "group" : "groups"}. Files in a cycle are grouped consecutively so they can be reviewed together.`
+    );
+    lines.push("");
+  }
+  if (includeMermaid) {
+    const diagram = buildMermaidDiagram(result, maxMermaidNodes);
+    if (diagram) {
+      lines.push("<details>");
+      lines.push("<summary><strong>Dependency & Reading Flow Graph</strong> (read left \u2192 right)</summary>");
+      lines.push("");
+      lines.push(diagram);
+      lines.push("");
+      lines.push("</details>");
+      lines.push("");
+    }
+  }
+  const highImpactSet = new Set(result.highImpactFiles);
+  for (const phase of result.phases) {
+    lines.push(`### ${phase.title}`);
+    lines.push(`_${phase.description}_`);
+    lines.push("");
+    for (const step of phase.steps) {
+      const link = formatFileLink(step.path, prUrl);
+      const stats = step.binary ? "`binary`" : `\`+${step.additions} -${step.deletions}\``;
+      const layer = `\`${LAYER_METADATA[step.layer].id}\``;
+      const badges = [];
+      if (highImpactSet.has(step.path)) badges.push("`high-impact`");
+      if (step.cycleId !== null) badges.push(`\`cycle #${step.cycleId}\``);
+      const badgeStr = badges.length > 0 ? ` ${badges.join(" ")}` : "";
+      lines.push(
+        `- [ ] **${step.index}.** ${link} ${layer} ${stats}${badgeStr} \u2014 ${step.reason}`
+      );
+    }
+    lines.push("");
+  }
+  if (result.blastRadius.length > 0) {
+    lines.push("<details>");
+    lines.push(
+      `<summary><strong>Blast Radius: ${result.blastRadius.length} untouched ${result.blastRadius.length === 1 ? "file depends" : "files depend"} on these changes</strong></summary>`
+    );
+    lines.push("");
+    lines.push("| Untouched File | Distance | Depends On Changed |");
+    lines.push("| :--- | :---: | :--- |");
+    for (const entry of result.blastRadius.slice(0, maxBlastRadius)) {
+      const dist = entry.distance === 1 ? "Direct (1-hop)" : `${entry.distance}-hop`;
+      const deps = entry.directDepsChanged.map((d) => `\`${d}\``).join(", ");
+      lines.push(`| \`${entry.path}\` | ${dist} | ${deps} |`);
+    }
+    if (result.blastRadius.length > maxBlastRadius) {
+      lines.push(
+        `| _\u2026 and ${result.blastRadius.length - maxBlastRadius} more_ | | |`
+      );
+    }
+    lines.push("");
+    lines.push("</details>");
+    lines.push("");
+  }
+  lines.push("---");
+  lines.push(
+    '<sub>Generated by <a href="https://github.com/KaioFerreira1/difforder">difforder</a> \u2014 deterministic AST dependency ordering (zero LLM).</sub>'
+  );
+  return lines.join("\n");
+}
+
+// src/action.ts
+function getInput(name, fallback = "") {
+  const envKey = `INPUT_${name.replace(/ /g, "_").toUpperCase()}`;
+  const envKeyHyphen = `INPUT_${name.replace(/-/g, "_").toUpperCase()}`;
+  const raw = process.env[envKey] ?? process.env[envKeyHyphen];
+  return (raw ?? fallback).trim();
+}
+function getBoolInput(name, fallback) {
+  const val = getInput(name);
+  if (!val) return fallback;
+  return val.toLowerCase() === "true" || val === "1";
+}
+function writeOutput(name, value) {
+  const outPath = process.env.GITHUB_OUTPUT;
+  if (!outPath) return;
+  appendFileSync(outPath, `${name}=${String(value)}
+`, "utf8");
+}
+function writeStepSummary(markdown) {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  appendFileSync(summaryPath, `${markdown}
+
+`, "utf8");
+}
+function loadEventPayload() {
+  const eventPath = process.env.GITHUB_EVENT_PATH;
+  if (!eventPath || !existsSync2(eventPath)) {
+    return {};
+  }
+  try {
+    return JSON.parse(readFileSync2(eventPath, "utf8"));
+  } catch {
+    return {};
+  }
+}
+async function upsertPrComment(params) {
+  const { apiUrl, repo, prNumber, token, body, sticky } = params;
+  const headers = {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "difforder-github-action"
+  };
+  let existingCommentId = null;
+  if (sticky) {
+    const listUrl = `${apiUrl}/repos/${repo}/issues/${prNumber}/comments?per_page=100`;
+    const listRes = await fetch(listUrl, { headers });
+    if (listRes.ok) {
+      const comments = await listRes.json();
+      const match = comments.find((c) => c.body?.includes(STICKY_COMMENT_MARKER));
+      if (match) {
+        existingCommentId = match.id;
+      }
+    }
+  }
+  const targetUrl = existingCommentId ? `${apiUrl}/repos/${repo}/issues/comments/${existingCommentId}` : `${apiUrl}/repos/${repo}/issues/${prNumber}/comments`;
+  const method = existingCommentId ? "PATCH" : "POST";
+  const res = await fetch(targetUrl, {
+    method,
+    headers: {
+      ...headers,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ body })
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    if (res.status === 403) {
+      throw new Error(
+        `GitHub API returned 403 Forbidden while posting PR comment. Ensure your workflow grants:
+  permissions:
+    pull-requests: write
+Details: ${text}`
+      );
+    }
+    throw new Error(`GitHub API ${method} ${targetUrl} failed (${res.status}): ${text}`);
+  }
+  console.log(
+    existingCommentId ? `difforder: updated sticky review-order comment #${existingCommentId} on PR #${prNumber}` : `difforder: posted guided review-order comment on PR #${prNumber}`
+  );
+}
+async function main() {
+  const token = getInput("github-token") || process.env.GITHUB_TOKEN || "";
+  const baseRefOverride = getInput("base-ref");
+  const includeMermaid = getBoolInput("include-mermaid", true);
+  const maxBlastRadius = Number.parseInt(getInput("max-blast-radius", "15"), 10) || 15;
+  const blastDepth = Number.parseInt(getInput("blast-depth", "2"), 10) || 2;
+  const failOnCycles = getBoolInput("fail-on-cycles", false);
+  const commentMode = (getInput("comment-mode", "sticky") || "sticky").toLowerCase();
+  const event = loadEventPayload();
+  const pr = event.pull_request;
+  const repo = process.env.GITHUB_REPOSITORY || event.repository?.full_name || "";
+  const apiUrl = (process.env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+  let refSpec = baseRefOverride;
+  if (!refSpec && pr?.base?.sha && pr?.head?.sha) {
+    refSpec = `${pr.base.sha}...${pr.head.sha}`;
+  } else if (!refSpec && process.env.GITHUB_BASE_REF) {
+    refSpec = `origin/${process.env.GITHUB_BASE_REF}...HEAD`;
+  } else if (!refSpec) {
+    refSpec = "HEAD~1...HEAD";
+  }
+  console.log(`difforder: analyzing git diff for "${refSpec}"...`);
+  const result = analyzeDiff({
+    cwd: process.cwd(),
+    ref: refSpec,
+    maxBlastRadiusDepth: blastDepth
+  });
+  const markdown = formatMarkdown(result, {
+    prUrl: pr?.html_url,
+    includeMermaid,
+    maxBlastRadius,
+    includeStickyMarker: true
+  });
+  writeStepSummary(markdown);
+  writeOutput("files", result.totalFiles);
+  writeOutput("inversions_fixed", Math.max(0, result.alphabeticalInversions - result.remainingInversions));
+  writeOutput("cycles", result.cycles.length);
+  writeOutput("blast_radius", result.blastRadius.length);
+  writeOutput("estimated_minutes", result.estimatedMinutes);
+  console.log(
+    `difforder: ordered ${result.totalFiles} files (${result.alphabeticalInversions} -> ${result.remainingInversions} inversions, ${result.blastRadius.length} untouched blast-radius files)`
+  );
+  if (commentMode !== "summary-only" && pr?.number && repo) {
+    if (!token) {
+      console.warn("difforder: skipping PR comment (no github-token provided).");
+    } else {
+      await upsertPrComment({
+        apiUrl,
+        repo,
+        prNumber: pr.number,
+        token,
+        body: markdown,
+        sticky: commentMode !== "new"
+      });
+    }
+  }
+  if (failOnCycles && result.cycles.length > 0) {
+    console.error(
+      `difforder: failing job because fail-on-cycles=true and ${result.cycles.length} cycle group(s) were found.`
+    );
+    process.exitCode = 1;
+  }
+}
+main().catch((err) => {
+  console.error(`difforder action error: ${err.message}`);
+  process.exitCode = 1;
+});
