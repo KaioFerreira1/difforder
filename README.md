@@ -38,9 +38,36 @@ Blast Radius (3 untouched files depend on these changes)
   • src/pages/AdminRevenueDashboard.tsx (direct via money.ts)
 ```
 
+## Install
+
+**Windows (PowerShell) — installs CLI + starts local background UI (`127.0.0.1:4173`):**
+
+```powershell
+irm https://raw.githubusercontent.com/KaioFerreira1/difforder/main/install.ps1 | iex
+```
+
+**macOS / Linux:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/KaioFerreira1/difforder/main/install.sh | sh
+```
+
+**Or via npm / npx:**
+
+```bash
+npx difforder ui
+npm install -g difforder
+```
+
 ## Usage
 
 ```bash
+# Launch the local web UI (127.0.0.1) to pick any Git repo and diff range in your browser
+npx difforder ui
+
+# Or keep it running quietly in the background (start | stop | status)
+difforder daemon start
+
 # Print the reading order for the current branch vs main
 npx difforder main...HEAD
 
@@ -147,6 +174,7 @@ Optional `.difforder.json` in the repo root (or a `"difforder"` field in `packag
 ```text
 Usage:
   difforder [ref] [options]
+  difforder ui [options]
   difforder diff [ref] [options] [-- <git-diff-args>]
   difforder review [ref] [options]
 
@@ -161,7 +189,9 @@ Options:
       --no-mermaid           Omit Mermaid diagram from markdown output
       --no-color             Disable ANSI colors
       --blast-depth <n>      Max hops for untouched blast-radius scan (0-5, default: 2)
-      --cwd <dir>            Target git repository directory
+      --cwd <dir>            Target git repository or scan directory
+      --port <n>             Port for `difforder ui` (default: 4173, localhost only)
+      --no-open              Do not auto-open browser when running `difforder ui`
       --fail-on-cycles       Exit with code 2 if circular dependencies exist in the diff
       --fail-on-breaking     Exit with code 3 if removed exports are still used by untouched files
   -v, --version              Print version
