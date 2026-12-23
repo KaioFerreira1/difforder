@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 export interface DaemonState {
   pid: number;
+  trayPid?: number;
   port: number;
   url: string;
   startedAt: string;
@@ -59,16 +60,16 @@ export function clearDaemonState(pid: number): void {
   if (readDaemonState()?.pid === pid) rmSync(getDaemonStatePath(), { force: true });
 }
 
-async function checkDaemonHealth(url: string): Promise<{ ok: boolean; pid?: number }> {
+async function checkDaemonHealth(url: string): Promise<{ ok: boolean; pid?: number; trayPid?: number }> {
   try {
     const res = await fetch(`${url}/api/health`, {
       signal: AbortSignal.timeout(1500),
       redirect: 'error'
     });
     if (!res.ok) return { ok: false };
-    const data = (await res.json()) as { ok?: boolean; app?: string; pid?: number };
+    const data = (await res.json()) as { ok?: boolean; app?: string; pid?: number; trayPid?: number };
     if (data.ok === true && data.app === 'difforder') {
-      return { ok: true, pid: data.pid };
+      return { ok: true, pid: data.pid, trayPid: Number.isSafeInteger(data.trayPid) ? data.trayPid : undefined };
     }
     return { ok: false };
   } catch (err) {
@@ -93,7 +94,7 @@ export async function getRunningDaemon(): Promise<DaemonState | null> {
     clearDaemonState(state.pid);
     return null;
   }
-  return state;
+  return { ...state, trayPid: health.trayPid };
 }
 
 function openUrl(url: string): void {
@@ -134,9 +135,15 @@ export async function startDaemon(options: {
   const cwd = options.cwd ?? defaults.scanRoot;
   const childArgs = [binScript, 'ui', '--no-open', '--daemon-worker'];
   if (port !== undefined) childArgs.push('--port', String(port));
-  if (cwd) childArgs.push('--cwd', cwd);
+  if (cwd) childArgs.push('--cwd', path.resolve(cwd));
 
-  const child = spawn(process.execPath, childArgs, {
+  const engine = typeof defaults.engine === 'string' && /^[a-f0-9]{64}$/.test(defaults.engine)
+    ? path.join(os.homedir(), '.difforder', 'runtimes', defaults.engine, process.platform === 'win32' ? 'node.exe' : 'node')
+    : process.execPath;
+  const child = spawn(engine, childArgs, {
+    // A terminal restart inside another Git checkout should restore the
+    // managed session, not silently switch to that checkout.
+    cwd: defaults.owner === 'difforder-desktop' ? os.homedir() : undefined,
     detached: true,
     windowsHide: true,
     stdio: 'ignore'

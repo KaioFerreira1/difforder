@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AnalysisQueue } from './analysis-worker.js';
 import { ProjectApi } from './project-api.js';
+import { trayPid } from './tray.js';
 import { projectColors, projectIcons } from './projects.js';
 import { formatHtml } from './formatters/html.js';
 import { getRepoRoot } from './git.js';
@@ -370,7 +371,8 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
       sendJson(res, 200, {
         ok: true,
         app: 'difforder',
-        pid: process.pid
+          pid: process.pid,
+          trayPid
       });
       return;
     }

@@ -21,6 +21,7 @@ import {
 import { runGitDiffWithOrder } from './git.js';
 import { startUiServer } from './server.js';
 import { runInteractiveReview } from './tui.js';
+import { startTray } from './tray.js';
 import type { AnalysisOptions, DifforderConfig } from './types.js';
 
 type OutputFormat = 'terminal' | 'markdown' | 'json' | 'orderfile' | 'html';
@@ -313,6 +314,7 @@ async function runUiCommand(parsed: ParsedCliArgs): Promise<void> {
     process.stdout.write(state
       ? `difforder daemon is running at ${state.url} (PID ${state.pid}, started ${state.startedAt})\n`
       : 'difforder daemon is not running. Start it with: difforder daemon start\n');
+    if (state?.trayPid) process.stdout.write(`difforder tray PID ${state.trayPid}\n`);
     return;
   }
   if (action === 'start' || action === 'open' || (parsed.daemon && !parsed.daemonWorker)) {
@@ -343,6 +345,7 @@ async function runUiCommand(parsed: ParsedCliArgs): Promise<void> {
         startedAt: new Date().toISOString()
       });
       if (!claimed) return await srv.close();
+      startTray(srv.port, getPackageVersion());
     } catch (error) {
       await srv.close();
       throw error;

@@ -8,3 +8,7 @@ Thumbs.db
 demo-repo/
 difforder-report.html
 difforder-desktop.tar.gz
+/difforder-win32-*.tar.gz
+/difforder-darwin-*.tar.gz
+/native/
+/engine/
