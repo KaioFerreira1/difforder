@@ -33,7 +33,7 @@
     "node": ">=18.18.0"
   },
   "bin": {
-    "difforder": "./dist/cli.js"
+    "difforder": "./dist/bin.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

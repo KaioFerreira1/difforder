@@ -153,4 +153,11 @@ describe('end-to-end git repository analysis & CLI', () => {
     const report = JSON.parse(readFileSync(outJson, 'utf8')) as { cycles: unknown[] };
     expect(report.cycles).toHaveLength(1);
   });
+
+  it('executes built bin entrypoint cleanly with --version', () => {
+    const binPath = path.resolve(process.cwd(), 'dist', 'bin.js');
+    if (!existsSync(binPath)) return;
+    const out = execFileSync(process.execPath, [binPath, '--version'], { encoding: 'utf8' }).trim();
+    expect(out).toMatch(/^\d+\.\d+\.\d+/);
+  });
 });

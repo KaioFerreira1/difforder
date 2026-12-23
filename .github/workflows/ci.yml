@@ -37,7 +37,7 @@ jobs:
       - run: npm run build
 
       - name: Verify CLI binary smoke test
-        run: node dist/cli.js --version && node dist/cli.js --help > /dev/null
+        run: node dist/bin.js --version && node dist/bin.js --help > /dev/null
         shell: bash
 
       - name: Verify action bundle is up to date

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeDiff } from './analyzer.js';
@@ -347,11 +347,25 @@ export function runCli(argv: string[]): number {
   return 0;
 }
 
-const isDirectExecution =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+function isDirectCliExecution(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    const a = realpathSync(entry);
+    const b = realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32'
+      ? a.toLowerCase() === b.toLowerCase()
+      : a === b;
+  } catch {
+    const a = path.resolve(entry);
+    const b = path.resolve(fileURLToPath(import.meta.url));
+    return process.platform === 'win32'
+      ? a.toLowerCase() === b.toLowerCase()
+      : a === b;
+  }
+}
 
-if (isDirectExecution) {
+if (isDirectCliExecution()) {
   const code = runCli(process.argv.slice(2));
   if (code !== 0) {
     process.exitCode = code;
