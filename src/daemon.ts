@@ -20,11 +20,9 @@ export function readDaemonState(): DaemonState | null {
   if (!existsSync(file)) return null;
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<DaemonState>;
-    if (
-      typeof parsed.pid === 'number' &&
-      typeof parsed.port === 'number' &&
-      typeof parsed.url === 'string'
-    ) {
+    if (typeof parsed.pid === 'number' && Number.isSafeInteger(parsed.pid) && parsed.pid > 0 &&
+      typeof parsed.port === 'number' && Number.isInteger(parsed.port) && parsed.port > 0 &&
+      parsed.port <= 65535 && parsed.url === `http://127.0.0.1:${parsed.port}`) {
       return {
         pid: parsed.pid,
         port: parsed.port,
@@ -55,7 +53,7 @@ async function checkDaemonHealth(url: string): Promise<{ ok: boolean; pid?: numb
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1200);
-    const res = await fetch(`${url}/api/health`, { signal: controller.signal });
+    const res = await fetch(`${url}/api/health`, { signal: controller.signal, redirect: 'error' });
     clearTimeout(timer);
     if (!res.ok) return { ok: false };
     const data = (await res.json()) as { ok?: boolean; app?: string; pid?: number };
@@ -72,7 +70,7 @@ export async function getRunningDaemon(): Promise<DaemonState | null> {
   const state = readDaemonState();
   if (!state) return null;
   const health = await checkDaemonHealth(state.url);
-  if (!health.ok) {
+  if (!health.ok || health.pid !== state.pid) {
     clearDaemonState();
     return null;
   }
@@ -131,7 +129,7 @@ export async function startDaemon(options: {
     const state = readDaemonState();
     if (state && state.pid === child.pid) {
       const health = await checkDaemonHealth(state.url);
-      if (health.ok) {
+      if (health.ok && health.pid === state.pid) {
         if (options.open !== false) {
           openUrl(state.url);
         }
@@ -153,7 +151,7 @@ export async function stopDaemon(): Promise<{ stopped: boolean; state?: DaemonSt
   try {
     process.kill(state.pid, 'SIGTERM');
   } catch {
-    // Process may already have exited
+    return { stopped: false };
   }
 
   clearDaemonState();

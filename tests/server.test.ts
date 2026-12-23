@@ -72,6 +72,9 @@ describe('localhost UI server (difforder ui)', () => {
     // Root HTML serves valid interactive studio JS
     const htmlRes = await fetch(`${srv.url}/`);
     expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get('content-security-policy')).toContain("script-src 'sha256-");
+    expect(htmlRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(htmlRes.headers.get('referrer-policy')).toBe('no-referrer');
     const html = await htmlRes.text();
     expect(html).toContain('liveBar');
     const scriptMatch = /<script>\s*([\s\S]*?)<\/script>\s*<\/body>/m.exec(html);
@@ -83,6 +86,12 @@ describe('localhost UI server (difforder ui)', () => {
     expect(unauthRes.status).toBe(403);
 
     const headers = { 'X-Difforder-Token': srv.token };
+    const otherOrigin = await fetch(`${srv.url}/api/repos`, {
+      headers: { ...headers, Origin: 'https://example.org' }
+    });
+    expect(otherOrigin.status).toBe(403);
+    const unknown = await fetch(`${srv.url}/api/refs?repo=${encodeURIComponent(workspace)}`, { headers });
+    expect(unknown.status).toBe(403);
 
     // Discovers our temp git repo
     const reposRes = await fetch(`${srv.url}/api/repos?root=${encodeURIComponent(workspace)}`, {
@@ -115,5 +124,6 @@ describe('localhost UI server (difforder ui)', () => {
     expect(analyzeData.result.alphabeticalInversions).toBe(1);
     expect(analyzeData.result.remainingInversions).toBe(0);
     expect(analyzeData.markdown).toContain('Guided Review Order');
+    expect(JSON.stringify(analyzeData.result)).not.toContain('repoRoot');
   });
 });

@@ -1,11 +1,11 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { analyzeDiff } from './analyzer.js';
-import { formatHtml, reviewData } from './formatters/html.js';
+import { AnalysisQueue } from './analysis-worker.js';
+import { formatHtml } from './formatters/html.js';
 import { getRepoRoot } from './git.js';
 import type { AnalysisResult } from './types.js';
 
@@ -283,8 +283,7 @@ function emptyAnalysisPlaceholder(repoRoot: string): AnalysisResult {
 
 function isAllowedHost(hostHeader: string | undefined): boolean {
   if (!hostHeader) return false;
-  const host = hostHeader.split(':')[0]?.toLowerCase();
-  return host === '127.0.0.1' || host === 'localhost';
+  return /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/i.test(hostHeader);
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -330,13 +329,30 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
     }
   }
 
-  const server = http.createServer((req, res) => {
+  const analysis = new AnalysisQueue();
+  const known = new Set<string>();
+  if (detectedInitialRepo) known.add(detectedInitialRepo);
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     if (!isAllowedHost(req.headers.host)) {
       sendJson(res, 403, { error: 'Forbidden host header.' });
       return;
     }
 
-    const reqUrl = new URL(req.url || '/', `http://${req.headers.host}`);
+    const origin = `http://${req.headers.host}`;
+    let reqUrl: URL;
+    try {
+      reqUrl = new URL(req.url || '/', origin);
+    } catch {
+      sendJson(res, 400, { error: 'Invalid URL.' });
+      return;
+    }
+    if (reqUrl.origin !== origin || (req.headers.origin && req.headers.origin !== origin)) {
+      sendJson(res, 403, { error: 'Expected a same-origin request.' });
+      return;
+    }
     const pathname = reqUrl.pathname;
 
     if (req.method === 'GET' && pathname === '/') {
@@ -347,12 +363,14 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
           defaultScanRoot
         }
       });
+      const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? '';
+      const hash = createHash('sha256').update(script.replace(/\r\n?/g, '\n')).digest('base64');
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy':
-          "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:;"
+          `default-src 'none'; script-src 'sha256-${hash}'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
       });
       res.end(html);
       return;
@@ -370,7 +388,8 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
     // All other /api/* endpoints require the per-session secret token header
     if (pathname.startsWith('/api/')) {
       const providedToken = req.headers['x-difforder-token'];
-      if (providedToken !== token) {
+      const site = req.headers['sec-fetch-site'];
+      if (providedToken !== token || (site && site !== 'same-origin' && site !== 'none')) {
         sendJson(res, 403, { error: 'Invalid or missing session token.' });
         return;
       }
@@ -378,13 +397,15 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
       if (req.method === 'GET' && pathname === '/api/repos') {
         const rootParam = reqUrl.searchParams.get('root')?.trim() || defaultScanRoot;
         const resolvedRoot = path.resolve(rootParam);
-        if (!existsSync(resolvedRoot) || !statSync(resolvedRoot).isDirectory()) {
+        let directory = false;
+        try { directory = statSync(resolvedRoot).isDirectory(); } catch { /* missing or inaccessible */ }
+        if (!directory) {
           sendJson(res, 400, { error: `Directory not found: ${resolvedRoot}` });
           return;
         }
         const repos = discoverGitRepos(resolvedRoot, 2, 60);
         // Ensure initialRepo is always included if valid
-        if (detectedInitialRepo) {
+        if (detectedInitialRepo && resolvedRoot === defaultScanRoot) {
           const existsInList = repos.some(
             (r) => r.path.toLowerCase() === detectedInitialRepo!.toLowerCase()
           );
@@ -393,10 +414,18 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
             if (info) repos.unshift(info);
           }
         }
+        for (const repo of repos) known.add(repo.path);
         sendJson(res, 200, { root: resolvedRoot, repos });
         return;
       }
 
+      if (pathname === '/api/refs' || pathname === '/api/analyze') {
+        const requested = reqUrl.searchParams.get('repo')?.trim();
+        if (requested && !known.has(path.resolve(requested))) {
+          sendJson(res, 403, { error: 'Open the repository from the folder picker first.' });
+          return;
+        }
+      }
       if (req.method === 'GET' && pathname === '/api/refs') {
         const repoParam = reqUrl.searchParams.get('repo')?.trim();
         if (!repoParam) {
@@ -421,21 +450,23 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
         const refParam = reqUrl.searchParams.get('ref')?.trim() || undefined;
         const staged = reqUrl.searchParams.get('staged') === '1';
         const includeUntracked = reqUrl.searchParams.get('untracked') === '1';
-        const depthRaw = Number.parseInt(reqUrl.searchParams.get('blastDepth') ?? '2', 10);
+        const depthRaw = Number.parseInt(reqUrl.searchParams.get('blastDepth') ?? '', 10);
         const maxBlastRadiusDepth = Number.isFinite(depthRaw)
           ? Math.max(0, Math.min(5, depthRaw))
-          : 2;
+          : undefined;
 
         try {
-          const result = analyzeDiff({
+          const controller = new AbortController();
+          res.once('close', () => controller.abort());
+          const result = await analysis.analyze({
             cwd: repoParam,
             ref: staged ? undefined : refParam,
             staged,
             includeUntracked,
             includeDiffText: true,
             maxBlastRadiusDepth
-          });
-          sendJson(res, 200, reviewData(result));
+          }, controller.signal);
+          if (!res.destroyed) sendJson(res, 200, result);
         } catch (err) {
           sendJson(res, 400, { error: (err as Error).message });
         }
@@ -484,9 +515,12 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
     url,
     port: actualPort,
     token,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async () => {
+      await analysis.close();
+      await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
-      })
+        server.closeIdleConnections();
+      });
+    }
   };
 }
