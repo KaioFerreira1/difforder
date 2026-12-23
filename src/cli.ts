@@ -62,8 +62,7 @@ function getPackageVersion(): string {
 export function getHelpText(): string {
   return `
 difforder v${getPackageVersion()}
-Stop reviewing pull requests in alphabetical order.
-Dependency-ordered git diff, blast radius, breaking-export alerts, and guided PR reviews (deterministic, zero LLM).
+Review changed files in dependency order and see which other files import them.
 
 USAGE
   difforder [ref] [options]

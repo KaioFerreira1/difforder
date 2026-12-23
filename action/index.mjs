@@ -2596,7 +2596,7 @@ function collectRiskSignals(params) {
       kind: "breaking-export",
       severity: "high",
       file: alert.file,
-      message: `Removed export(s) [${symbols.join(", ")}] still referenced by ${untouchedNames.length} untouched file(s)`,
+      message: `${untouchedNames.length} unchanged ${untouchedNames.length === 1 ? "file still references" : "files still reference"} ${symbols.join(", ")}`,
       details: untouchedNames
     });
   }

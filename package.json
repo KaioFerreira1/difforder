@@ -1,7 +1,7 @@
 {
   "name": "difforder",
   "version": "0.2.0",
-  "description": "Order git diffs and PR reviews by static import dependencies instead of A-Z.",
+  "description": "Review Git changes in dependency order and find affected files outside the diff.",
   "keywords": [
     "git",
     "diff",
@@ -9,7 +9,7 @@
     "pull-request",
     "topological-sort",
     "dependency-graph",
-    "ast",
+    "static-analysis",
     "github-action",
     "cli",
     "devtools",

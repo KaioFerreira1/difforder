@@ -116,7 +116,7 @@ function stemWithoutExt(filePath: string): string {
 }
 
 /**
- * Generates deterministic review risk signals without any LLM calls.
+ * Collects risk signals from the changed files and their consumers.
  */
 export function collectRiskSignals(params: {
   steps: OrderedStep[];
@@ -144,7 +144,7 @@ export function collectRiskSignals(params: {
       kind: 'breaking-export',
       severity: 'high',
       file: alert.file,
-      message: `Removed export(s) [${symbols.join(', ')}] still referenced by ${untouchedNames.length} untouched file(s)`,
+      message: `${untouchedNames.length} unchanged ${untouchedNames.length === 1 ? 'file still references' : 'files still reference'} ${symbols.join(', ')}`,
       details: untouchedNames
     });
   }
