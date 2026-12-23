@@ -7,7 +7,7 @@ Use Node.js 22.12+ (22.x) or 24.x and Git for development. The built CLI support
 ```bash
 git clone https://github.com/KaioFerreira1/difforder.git
 cd difforder
-npm install
+npm ci
 npm run typecheck
 npm test
 npm run build
@@ -24,6 +24,8 @@ to check the live server and static HTML in Chromium. You can also set
 - `src/risks.ts` base-vs-head removed export checks and risk signals
 - `src/analyzer.ts` orchestrates git + config + graph + phases
 - `src/formatters/` terminal, GitHub Markdown, standalone HTML, JSON/orderfile
+- `src/formatters/ui/` shared browser components for live and offline review
+- `src/server.ts` and `src/analysis-worker.ts` local API and analysis worker
 - `src/cli.ts`, `src/tui.ts`, `src/action.ts` CLI, interactive review TUI, GitHub Action
 - `tests/` Vitest unit and temporary-repo integration tests
 
@@ -31,12 +33,13 @@ to check the live server and static HTML in Chromium. You can also set
 
 1. Create `src/resolvers/<lang>.ts` implementing `LanguageResolver` from `src/types.ts`.
 2. Register it in `BUILTIN_RESOLVERS` inside `src/resolvers/index.ts`.
-3. Add unit tests in `tests/resolvers.test.ts` (make sure comments and strings do not produce false imports).
+3. Export the resolver from `src/index.ts`. Add examples in `tests/languages.test.ts` for real edges, comments, strings and unsupported dynamic imports.
 4. Run `npm run typecheck && npm test && npm run build`.
 
 ## Guidelines
 
 - Keep `dependencies` in `package.json` empty (zero runtime dependencies).
+- Keep embedded browser functions self-contained. Test the generated HTML without a server.
 - Run `git` only via `execFileSync` / `spawnSync` with argument arrays.
 - Rebuild `action/index.mjs` (`npm run build`) whenever `src/` changes.
 - Use Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `ci:`, `chore:`).

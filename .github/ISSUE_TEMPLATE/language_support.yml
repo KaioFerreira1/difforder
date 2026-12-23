@@ -6,13 +6,13 @@ body:
     id: language
     attributes:
       label: Language / Ecosystem
-      placeholder: "e.g. Ruby, Java, Kotlin, PHP, Swift, Elixir"
+      placeholder: "For example, Zig or Scala"
     validations:
       required: true
   - type: textarea
     id: examples
     attributes:
       label: Example import / module patterns
-      description: Share typical intra-repo import patterns and config files (e.g. pom.xml, composer.json) to resolve.
+      description: Include the importing file, the line that imports a module, the expected path and any relevant configuration.
     validations:
       required: true

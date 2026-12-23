@@ -5,13 +5,13 @@ body:
   - type: textarea
     id: problem
     attributes:
-      label: Problem / Motivation
-      description: What code-review workflow pain does this solve?
+      label: What are you trying to review?
+      description: Describe a specific diff and the step that takes extra work today.
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed Solution
+      label: What would you change?
     validations:
       required: true

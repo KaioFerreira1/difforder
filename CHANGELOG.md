@@ -1,27 +1,46 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [0.2.0] - 2026-12-23
+## Unreleased
 
 ### Added
-- Six additional language/framework resolvers: **Vue** (`.vue`), **Svelte** (`.svelte`), **Java**, **Kotlin**, **Ruby**, and **PHP** (with `composer.json` PSR-4 mapping).
-- **Breaking Export Removal Detection:** Compares base vs. head exported symbols and flags removed exports still referenced by untouched repository files (`--fail-on-breaking`, exit code `3`, plus Action `fail-on-breaking` input and `breaking_exports` output).
-- Deterministic **Review Risk Signals** (workflow changes, DB migrations, package manifests, circular dependencies, high blast radius, untested core/service changes).
-- Repository configuration via `.difforder.json` or `package.json#difforder` (`ignore`, `prioritize`, `blastDepth`, `failOnCycles`, `failOnBreaking`).
-- Interactive terminal walkthrough mode (`difforder review`) with keyboard navigation (`j`/`k`, `Enter`, `x`, `b`, `q`).
-- Upgraded HTML walkthrough (`--html`) featuring a Sugiyama layered topological SVG DAG with a dedicated right-hand Blast Radius column, Unified vs. Side-by-Side Split Diff toggle, live file search, and risk filter pills.
 
-## [0.1.0] - 2026-12-23
+- Support for C, C++, Swift, Dart, Elixir, Lua and Luau.
+- A local review server with a repository picker, custom Git ranges and
+  background session controls.
+- A shared browser interface for live and offline reviews. It includes a
+  dependency map, file filters, focus mode, keyboard shortcuts, light and
+  dark themes, and a checklist that tracks changes to each patch.
+- Browser tests for the live server and standalone reports.
 
-### Added
-- Multi-language static import and exported-symbol resolvers for TypeScript/JavaScript (including NodeNext `.js -> .ts`, `tsconfig.json` `paths`/`baseUrl`, and monorepo workspaces), Python, Go (`go.mod`), Rust (`mod` / `crate::` / `super::`), and C# (`namespace` / `using`).
-- Repo-wide dependency graph engine with Tarjan Strongly Connected Components (SCC) circular dependency detection and priority-queue Kahn topological sorting.
-- Architectural layer classifier (`config → types → core → service → ui → test → docs → generated`) and lockfile/generated artifact demotion.
-- Reverse-graph BFS **Blast Radius** analysis identifying untouched 1-hop and 2-hop downstream dependents.
-- Alphabetical dependency inversion counter (`alphabeticalInversions` vs. `remainingInversions`).
-- Five output modes: ANSI terminal review guide, native `git diff -O` integration (`difforder diff`), GitHub PR Markdown with SHA-256 `#diff` anchors and Mermaid graph, self-contained interactive HTML walkthrough (with Topological vs. Alphabetical toggle), and JSON / Git orderfile output.
-- Zero-dependency GitHub Action (`action.yml`) with sticky PR comments, Job Summary output, and optional `--fail-on-cycles` gating.
+### Changed
+
+- Git reads committed and staged sources in batches. The local server reuses
+  a bounded cache of Git objects and runs analysis in a worker.
+- Ready groups use a priority queue during topological sorting.
+- Installers stop when the destination contains an unrelated project.
+  Repeated demo runs preserve the existing demo directory.
+
+### Fixed
+
+- Historical comparisons now read the target tree independently of the
+  checked-out branch. Index comparisons no longer fall back to working files.
+- The analyzer follows stale imports after a deletion or rename. JavaScript
+  and TypeScript checks use import bindings, including aliases, to avoid
+  counting comments as references.
+- Zero impact depth returns an empty list. Equally short paths retain all
+  triggering files.
+- Both diff layouts preserve increment and decrement statements, line numbers
+  and missing-newline markers.
+
+## 0.2.0 · 2026-12-23
+
+- Added Vue and Svelte script blocks, Java, Kotlin, Ruby and PHP imports.
+- Added breaking export warnings, risk signals and repository configuration.
+- Added an interactive terminal review, split diffs and an HTML dependency graph.
+
+## 0.1.0 · 2026-12-23
+
+- Introduced dependency ordering, import cycle detection, file categories
+  and impact analysis for JavaScript, TypeScript, Python, Go, Rust and C#.
+- Added terminal, Markdown, HTML, JSON and Git orderfile output.
+- Added a GitHub Action for PR comments and job summaries.
